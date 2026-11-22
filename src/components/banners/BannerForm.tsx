@@ -26,7 +26,8 @@ import { ImageUpload } from "@/components/ui/image-upload";
 const formSchema = z.object({
   name: z.string().min(2, "نام بنر الزامی است"),
   description: z.string().optional(),
-  imageUrl: z.string().min(1, "تصویر بنر الزامی است"),
+  imageUrl: z.string().min(1, "تصویر دسکتاپ الزامی است"),
+  mobileImageUrl: z.string().min(1, "تصویر موبایل الزامی است"),
   altText: z.string().optional(),
   link: z.string().url("لینک معتبر وارد کنید").optional().or(z.literal("")),
   callToActionText: z.string().optional(),
@@ -62,6 +63,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
           name: initialData.name,
           description: initialData.description || "",
           imageUrl: initialData.imageUrl,
+          mobileImageUrl: initialData.mobileImageUrl || "",
           altText: initialData.altText || "",
           link: initialData.link || "",
           callToActionText: initialData.callToActionText || "",
@@ -77,6 +79,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
           name: "",
           description: "",
           imageUrl: "",
+          mobileImageUrl: "",
           altText: "",
           link: "",
           callToActionText: "",
@@ -91,7 +94,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
   });
 
   const handleImageUpload = (base64: string) => {
-    form.setValue("imageUrl", base64);
+    form.setValue("imageUrl", base64, { shouldValidate: true });
   };
 
   const onSubmit = async (data: FormValues) => {
@@ -101,6 +104,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
         name: data.name,
         description: data.description || undefined,
         imageUrl: data.imageUrl,
+        mobileImageUrl: data.mobileImageUrl,
         altText: data.altText || undefined,
         link: data.link || undefined,
         callToActionText: data.callToActionText || undefined,
@@ -171,22 +175,33 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
           />
         </div>
 
-        {/* Image Upload */}
-        <FormField
-          control={form.control}
-          name="imageUrl"
-          render={({ field }) => (
-            <FormItem>
-              <ImageUpload
-                onImageUpload={handleImageUpload}
-                entityType="banner"
-                currentImage={field.value}
-                label="تصویر بنر"
-              />
-              <FormMessage />
-            </FormItem>
-          )}
-        />
+        {/* Image Upload: desktop + mobile */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <FormField
+            control={form.control}
+            name="imageUrl"
+            render={({ field }) => (
+              <FormItem className="rounded-lg border border-border bg-card p-3">
+                <div className="mb-2 text-sm font-medium">تصویر دسکتاپ</div>
+                <p className="mb-2 text-xs text-muted-foreground">پیشنهاد: ۱۹۲۰×۶۰۰ پیکسل</p>
+                <ImageUpload onImageUpload={handleImageUpload} entityType="banner" currentImage={field.value} label="بارگذاری نسخه دسکتاپ" />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="mobileImageUrl"
+            render={({ field }) => (
+              <FormItem className="rounded-lg border border-border bg-card p-3">
+                <div className="mb-2 text-sm font-medium">تصویر موبایل</div>
+                <p className="mb-2 text-xs text-muted-foreground">پیشنهاد: ۷۵۰×۷۵۰ یا ۷۵۰×۱۰۰۰ پیکسل</p>
+                <ImageUpload onImageUpload={(b) => form.setValue("mobileImageUrl", b, { shouldValidate: true })} entityType="banner" currentImage={field.value} label="بارگذاری نسخه موبایل" />
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        </div>
 
         {/* Alt text & CTA */}
         <div className="grid grid-cols-2 gap-4">

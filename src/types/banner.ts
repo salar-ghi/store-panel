@@ -13,7 +13,10 @@ export interface Banner {
   id: number;
   name: string;
   description?: string;
+  /** Desktop image (base64 on create/update) */
   imageUrl: string;
+  /** Mobile image (base64 on create/update) */
+  mobileImageUrl?: string;
   altText?: string;
   link?: string;
   callToActionText?: string;
@@ -76,7 +79,10 @@ export const BannerTypeLabels: Record<BannerType, string> = {
 export interface CreateBannerRequest {
   name: string;
   description?: string;
+  /** Desktop image (base64 on create/update) */
   imageUrl: string;
+  /** Mobile image (base64 on create/update) */
+  mobileImageUrl?: string;
   altText?: string;
   link?: string;
   callToActionText?: string;
