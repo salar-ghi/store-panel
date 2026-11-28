@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { motion, AnimatePresence } from "framer-motion";
+import { getImageUrl } from "@/lib/image-upload";
 
 interface CategoryTreeViewProps {
   categories: Category[];
@@ -246,7 +247,7 @@ function CategoryTreeNode({
         <div className="shrink-0">
           {node.image ? (
             <img
-              src={node.image}
+              src={getImageUrl(node.image)}
               alt=""
               className="h-9 w-9 rounded-lg object-cover border"
             />

@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Product } from "@/types/product";
 import { ProductService } from "@/services/product-service";
+import { getImageUrl } from "@/lib/image-upload";
 import { getProductPrice, getProductStock } from "@/data/ordersData";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -81,7 +82,7 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
           <div className="relative p-6 flex items-start gap-5">
             <div className="w-28 h-28 rounded-2xl overflow-hidden border bg-muted shadow-lg shrink-0 flex items-center justify-center">
               {cover ? (
-                <img src={cover} alt={product.name} className="w-full h-full object-cover" />
+                <img src={getImageUrl(cover)} alt={product.name} className="w-full h-full object-cover" />
               ) : (
                 <ImageOff className="w-10 h-10 text-muted-foreground/50" />
               )}

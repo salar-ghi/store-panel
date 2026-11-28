@@ -59,12 +59,19 @@ async function refreshAuthToken(): Promise<string | null> {
   }
 }
 
-// Request interceptor — attach access token if present
+// Request interceptor — attach access token if present and let FormData set its own multipart boundary
 apiClient.interceptors.request.use(
   (config) => {
     const token = getToken();
     if (token) {
       config.headers['Authorization'] = `Bearer ${token}`;
+    }
+    if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
+      if (typeof config.headers?.delete === 'function') {
+        config.headers.delete('Content-Type');
+      } else if (config.headers) {
+        delete config.headers['Content-Type'];
+      }
     }
     return config;
   },

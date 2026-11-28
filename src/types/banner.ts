@@ -13,9 +13,9 @@ export interface Banner {
   id: number;
   name: string;
   description?: string;
-  /** Desktop image (base64 on create/update) */
+  /** Desktop image relative URL (uploaded via POST /api/Media/upload) */
   imageUrl: string;
-  /** Mobile image (base64 on create/update) */
+  /** Mobile image relative URL (uploaded via POST /api/Media/upload) */
   mobileImageUrl?: string;
   altText?: string;
   link?: string;
@@ -79,9 +79,9 @@ export const BannerTypeLabels: Record<BannerType, string> = {
 export interface CreateBannerRequest {
   name: string;
   description?: string;
-  /** Desktop image (base64 on create/update) */
+  /** Desktop image relative URL (uploaded via POST /api/Media/upload) */
   imageUrl: string;
-  /** Mobile image (base64 on create/update) */
+  /** Mobile image relative URL (uploaded via POST /api/Media/upload) */
   mobileImageUrl?: string;
   altText?: string;
   link?: string;

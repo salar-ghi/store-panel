@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { PersianDatePicker } from "@/components/ui/persian-datepicker";
 import { BannerSize, BannerType, BannerSizeLabels, BannerTypeLabels, BannerPageCodeLabels, Banner, CreateBannerRequest } from "@/types/banner";
 import { ImageUpload } from "@/components/ui/image-upload";
+import { isValidBannerLink, normalizeBannerLink } from "@/lib/banner-link";
 
 const formSchema = z.object({
   name: z.string().min(2, "نام بنر الزامی است"),
@@ -29,7 +30,13 @@ const formSchema = z.object({
   imageUrl: z.string().min(1, "تصویر دسکتاپ الزامی است"),
   mobileImageUrl: z.string().min(1, "تصویر موبایل الزامی است"),
   altText: z.string().optional(),
-  link: z.string().url("لینک معتبر وارد کنید").optional().or(z.literal("")),
+  link: z
+    .string()
+    .optional()
+    .transform((val) => val?.trim() ?? "")
+    .refine((val) => val === "" || isValidBannerLink(val), {
+      message: "مسیر داخلی معتبر (مثل /category/perfume) یا آدرس کامل (https://...) وارد کنید",
+    }),
   callToActionText: z.string().optional(),
   type: z.coerce.number() as z.ZodType<BannerType>,
   size: z.coerce.number() as z.ZodType<BannerSize>,
@@ -93,8 +100,12 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
         },
   });
 
-  const handleImageUpload = (base64: string) => {
-    form.setValue("imageUrl", base64, { shouldValidate: true });
+  const handleDesktopImageUpload = (url: string) => {
+    form.setValue("imageUrl", url, { shouldValidate: true });
+  };
+
+  const handleMobileImageUpload = (url: string) => {
+    form.setValue("mobileImageUrl", url, { shouldValidate: true });
   };
 
   const onSubmit = async (data: FormValues) => {
@@ -106,7 +117,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
         imageUrl: data.imageUrl,
         mobileImageUrl: data.mobileImageUrl,
         altText: data.altText || undefined,
-        link: data.link || undefined,
+        link: normalizeBannerLink(data.link),
         callToActionText: data.callToActionText || undefined,
         type: data.type,
         size: data.size,
@@ -183,8 +194,13 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
             render={({ field }) => (
               <FormItem className="rounded-lg border border-border bg-card p-3">
                 <div className="mb-2 text-sm font-medium">تصویر دسکتاپ</div>
-                <p className="mb-2 text-xs text-muted-foreground">پیشنهاد: ۱۹۲۰×۶۰۰ پیکسل</p>
-                <ImageUpload onImageUpload={handleImageUpload} entityType="banner" currentImage={field.value} label="بارگذاری نسخه دسکتاپ" />
+                <p className="mb-2 text-xs text-muted-foreground">حداکثر ۱۶۰۰×۶۰۰ پیکسل (تبدیل خودکار به WebP)</p>
+                <ImageUpload
+                  onImageUpload={handleDesktopImageUpload}
+                  entityType="banner-desktop"
+                  currentImage={field.value}
+                  label="بارگذاری نسخه دسکتاپ"
+                />
                 <FormMessage />
               </FormItem>
             )}
@@ -195,8 +211,13 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
             render={({ field }) => (
               <FormItem className="rounded-lg border border-border bg-card p-3">
                 <div className="mb-2 text-sm font-medium">تصویر موبایل</div>
-                <p className="mb-2 text-xs text-muted-foreground">پیشنهاد: ۷۵۰×۷۵۰ یا ۷۵۰×۱۰۰۰ پیکسل</p>
-                <ImageUpload onImageUpload={(b) => form.setValue("mobileImageUrl", b, { shouldValidate: true })} entityType="banner" currentImage={field.value} label="بارگذاری نسخه موبایل" />
+                <p className="mb-2 text-xs text-muted-foreground">حداکثر ۸۰۰×۵۰۰ پیکسل (تبدیل خودکار به WebP)</p>
+                <ImageUpload
+                  onImageUpload={handleMobileImageUpload}
+                  entityType="banner-mobile"
+                  currentImage={field.value}
+                  label="بارگذاری نسخه موبایل"
+                />
                 <FormMessage />
               </FormItem>
             )}
@@ -244,8 +265,16 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
                 لینک (اختیاری)
               </FormLabel>
               <FormControl>
-                <Input placeholder="https://..." {...field} value={field.value || ""} />
+                <Input
+                  dir="ltr"
+                  placeholder="/category/perfume یا https://bazarazad.shop/..."
+                  {...field}
+                  value={field.value || ""}
+                />
               </FormControl>
+              <FormDescription>
+                مسیر داخلی فروشگاه (مثل <span dir="ltr">/category/perfume</span> یا <span dir="ltr">/product/42</span>) یا آدرس کامل <span dir="ltr">https://bazarazad.shop/...</span>
+              </FormDescription>
               <FormMessage />
             </FormItem>
           )}

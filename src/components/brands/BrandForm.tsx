@@ -9,10 +9,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { CreateBrandRequest, Brand } from "@/types/brand";
-import { useEffect, useState } from "react";
-import { Upload, ImageIcon, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Upload, ImageIcon, X, Loader2 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { fileToBase64, validateImageFile, base64ToImageUrl } from "@/lib/image-upload";
+import { uploadImage, validateImageFile, getImageUrl, getUploadErrorMessage } from "@/lib/image-upload";
 import { toast } from "sonner";
 import { CategoryService } from "@/services/category-service";
 import { BrandService } from "@/services/brand-service";
@@ -35,10 +35,27 @@ export interface BrandFormProps {
 }
 
 export function BrandForm({ editingBrand, onSuccess }: BrandFormProps) {
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(
+    editingBrand?.logo ? getImageUrl(editingBrand.logo) : null
+  );
   const [isUploading, setIsUploading] = useState(false);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
   const [selectedCategories, setSelectedCategories] = useState<number[]>([]);
+  const localBlobUrlRef = useRef<string | null>(null);
   const queryClient = useQueryClient();
+
+  const revokeLocalBlobUrl = () => {
+    if (localBlobUrlRef.current) {
+      URL.revokeObjectURL(localBlobUrlRef.current);
+      localBlobUrlRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      revokeLocalBlobUrl();
+    };
+  }, []);
 
   const { data: categories = [] } = useQuery({
     queryKey: ["categories"],
@@ -63,9 +80,8 @@ export function BrandForm({ editingBrand, onSuccess }: BrandFormProps) {
         logo: editingBrand.logo || "",
         categoryIds: editingBrand.categoryIds || [],
       });
-      if (editingBrand.logo) {
-        setLogoPreview(base64ToImageUrl(editingBrand.logo));
-      }
+      revokeLocalBlobUrl();
+      setLogoPreview(editingBrand.logo ? getImageUrl(editingBrand.logo) : null);
       setSelectedCategories(editingBrand.categoryIds || []);
     }
   }, [editingBrand, form]);
@@ -104,19 +120,34 @@ export function BrandForm({ editingBrand, onSuccess }: BrandFormProps) {
 
   const handleLogoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      try {
-        validateImageFile(file);
-        const base64 = await fileToBase64(file);
-        setLogoPreview(base64);
-        form.setValue("logo", base64);
-      } catch (error: any) {
-        toast.error(error.message || "خطا در آپلود تصویر");
-      }
+    if (!file) return;
+
+    const previousLogo = form.getValues("logo");
+    try {
+      validateImageFile(file);
+      revokeLocalBlobUrl();
+      const preview = URL.createObjectURL(file);
+      localBlobUrlRef.current = preview;
+      setLogoPreview(preview);
+
+      setIsUploadingLogo(true);
+      const uploadedUrl = await uploadImage(file, "brand");
+      revokeLocalBlobUrl();
+      setLogoPreview(getImageUrl(uploadedUrl));
+      form.setValue("logo", uploadedUrl, { shouldValidate: true });
+      toast.success("لوگو با موفقیت به WebP تبدیل و آپلود شد");
+    } catch (error: unknown) {
+      revokeLocalBlobUrl();
+      setLogoPreview(previousLogo ? getImageUrl(previousLogo) : null);
+      toast.error(getUploadErrorMessage(error, "خطا در آپلود تصویر"));
+    } finally {
+      setIsUploadingLogo(false);
+      e.target.value = "";
     }
   };
 
   const handleRemoveLogo = () => {
+    revokeLocalBlobUrl();
     setLogoPreview(null);
     form.setValue("logo", "");
   };
@@ -176,11 +207,21 @@ export function BrandForm({ editingBrand, onSuccess }: BrandFormProps) {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={isUploadingLogo}
                     onClick={() => document.getElementById("brand-logo")?.click()}
                     className="flex items-center gap-2"
                   >
-                    <Upload className="h-4 w-4" />
-                    {logoPreview ? "تغییر لوگو" : "انتخاب لوگو"}
+                    {isUploadingLogo ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        در حال آپلود...
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="h-4 w-4" />
+                        {logoPreview ? "تغییر لوگو" : "انتخاب لوگو"}
+                      </>
+                    )}
                   </Button>
                 </div>
               </FormControl>
@@ -238,7 +279,7 @@ export function BrandForm({ editingBrand, onSuccess }: BrandFormProps) {
         </FormItem>
         
         <DialogFooter>          
-          <Button type="submit" className="mx-2" disabled={isUploading}>
+          <Button type="submit" className="mx-2" disabled={isUploading || isUploadingLogo}>
             {isUploading ? "در حال ذخیره..." : editingBrand ? "ویرایش برند" : "ایجاد برند"}
           </Button>
 

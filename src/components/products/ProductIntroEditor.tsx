@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -8,11 +8,12 @@ import {
   ArrowUp,
   Heading2,
   ImagePlus,
+  Loader2,
   Text,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { fileToBase64, validateImageFile, base64ToImageUrl } from "@/lib/image-upload";
+import { uploadImage, validateImageFile, getImageUrl, getUploadErrorMessage } from "@/lib/image-upload";
 import { ProductContentBlock } from "@/types/product";
 import { cn } from "@/lib/utils";
 
@@ -26,6 +27,7 @@ const newId = () => Math.random().toString(36).slice(2, 10);
 export function ProductIntroEditor({ value, onChange }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const pendingIndex = useRef<number | null>(null);
+  const [uploadingIndex, setUploadingIndex] = useState<number | null>(null);
 
   const update = (index: number, patch: Partial<ProductContentBlock>) =>
     onChange(value.map((b, i) => (i === index ? { ...b, ...patch } : b)));
@@ -55,10 +57,14 @@ export function ProductIntroEditor({ value, onChange }: Props) {
     if (!file || index == null) return;
     try {
       validateImageFile(file);
-      const base64 = await fileToBase64(file);
-      update(index, { image: base64 });
-    } catch (err: any) {
-      toast.error(err?.message || "خطا در بارگذاری تصویر");
+      setUploadingIndex(index);
+      const uploadedUrl = await uploadImage(file, "product");
+      update(index, { image: uploadedUrl });
+      toast.success("تصویر با موفقیت به WebP تبدیل و آپلود شد");
+    } catch (err: unknown) {
+      toast.error(getUploadErrorMessage(err, "خطا در بارگذاری تصویر"));
+    } finally {
+      setUploadingIndex(null);
     }
   };
 
@@ -152,15 +158,21 @@ export function ProductIntroEditor({ value, onChange }: Props) {
                 <div className="space-y-2">
                   <button
                     type="button"
+                    disabled={uploadingIndex === index}
                     onClick={() => pickImage(index)}
                     className={cn(
                       "w-full rounded-lg border border-dashed overflow-hidden transition-colors hover:border-primary/60",
                       !block.image && "py-7 text-xs text-muted-foreground"
                     )}
                   >
-                    {block.image ? (
+                    {uploadingIndex === index ? (
+                      <span className="flex items-center justify-center gap-1.5 py-7 text-xs text-muted-foreground">
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        در حال تبدیل به WebP و آپلود...
+                      </span>
+                    ) : block.image ? (
                       <img
-                        src={base64ToImageUrl(block.image)}
+                        src={getImageUrl(block.image)}
                         alt={block.caption || "تصویر معرفی محصول"}
                         className="w-full max-h-56 object-contain bg-muted/30"
                       />

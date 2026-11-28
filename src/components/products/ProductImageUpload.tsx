@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Upload, X, ImageIcon, Plus, Star, Check } from "lucide-react";
-import { uploadImage, validateImageFile } from "@/lib/image-upload";
+import { uploadImage, validateImageFile, getImageUrl, getUploadErrorMessage } from "@/lib/image-upload";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -54,9 +54,9 @@ export function ProductImageUpload({
         onCoverChange(newImages[0]);
       }
 
-      toast.success("تصاویر با موفقیت آپلود شدند");
-    } catch (error: any) {
-      toast.error(error.message || "خطا در آپلود تصاویر");
+      toast.success("تصاویر با موفقیت به WebP تبدیل و آپلود شدند");
+    } catch (error: unknown) {
+      toast.error(getUploadErrorMessage(error, "خطا در آپلود تصاویر"));
     } finally {
       setIsUploading(false);
       event.target.value = "";
@@ -112,7 +112,7 @@ export function ProductImageUpload({
                   title={isCover ? "تصویر اصلی" : "انتخاب به عنوان تصویر اصلی"}
                 >
                   <img
-                    src={imageUrl}
+                    src={getImageUrl(imageUrl)}
                     alt={`تصویر محصول ${index + 1}`}
                     className="w-full h-full object-cover"
                   />
@@ -180,7 +180,7 @@ export function ProductImageUpload({
               disabled={isUploading}
             >
               {isUploading ? (
-                "در حال آپلود..."
+                "در حال تبدیل به WebP و آپلود..."
               ) : (
                 <>
                   <Plus className="h-4 w-4 ml-1" />

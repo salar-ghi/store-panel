@@ -1,7 +1,8 @@
 
 import { Button } from "@/components/ui/button";
 import { Banner, BannerSizeLabels, BannerTypeLabels } from "@/types/banner";
-import { base64ToImageUrl } from "@/lib/image-upload";
+import { getImageUrl } from "@/lib/image-upload";
+import { resolveBannerPreviewHref } from "@/lib/banner-link";
 import {
   Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "@/components/ui/table";
@@ -96,7 +97,7 @@ export function BannerTable({ banners, isLoading, onRefresh }: BannerTableProps)
                   <div className="flex items-center gap-3">
                     <div className="h-12 w-20 rounded-lg overflow-hidden bg-muted flex-shrink-0 border border-border">
                       <img
-                        src={base64ToImageUrl(banner.imageUrl)}
+                        src={getImageUrl(banner.imageUrl)}
                         alt={banner.altText || banner.name}
                         className="h-full w-full object-cover"
                         onError={(e) => { (e.target as HTMLImageElement).src = "/placeholder.svg"; }}
@@ -167,7 +168,15 @@ export function BannerTable({ banners, isLoading, onRefresh }: BannerTableProps)
                         <Trash2 className="ml-2 h-4 w-4" />حذف
                       </DropdownMenuItem>
                       {banner.link && (
-                        <DropdownMenuItem onClick={() => window.open(banner.link!, "_blank")}>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            window.open(
+                              resolveBannerPreviewHref(banner.link!),
+                              "_blank",
+                              "noopener,noreferrer"
+                            )
+                          }
+                        >
                           <ExternalLink className="ml-2 h-4 w-4" />مشاهده لینک
                         </DropdownMenuItem>
                       )}

@@ -9,7 +9,7 @@ import { BrandService } from "@/services/brand-service";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { base64ToImageUrl } from "@/lib/image-upload";
+import { getImageUrl } from "@/lib/image-upload";
 import {
   Table,
   TableBody,
@@ -70,7 +70,7 @@ export function BrandList({ brands, onEdit }: BrandListProps) {
               <TableCell>
                 <Avatar className="h-10 w-10">
                   {brand.logo ? (
-                    <AvatarImage src={base64ToImageUrl(brand.logo)} alt={brand.name} className="object-cover" />
+                    <AvatarImage src={getImageUrl(brand.logo)} alt={brand.name} className="object-cover" />
                   ) : (
                     <AvatarFallback className="bg-primary/10 text-primary">
                       {brand.name.substring(0, 2)}

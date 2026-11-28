@@ -1,8 +1,9 @@
 import { Category } from "@/types/category";
 import { Button } from "@/components/ui/button";
 import { Edit, Trash2, Package } from "lucide-react";
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { motion } from "framer-motion";
+import { getImageUrl } from "@/lib/image-upload";
 
 interface CategoryCardProps {
   category: Category;
@@ -11,13 +12,13 @@ interface CategoryCardProps {
 }
 
 export function CategoryCard({ category, onEdit, onDelete }: CategoryCardProps) {
-  const [imageUrl, setImageUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (category.image) {
-      setImageUrl(category.image);
-    }
-  }, [category.image]);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const resolvedImage = category.image ? getImageUrl(category.image) : null;
+  const imageUrl = resolvedImage
+    ? failedSrc === resolvedImage
+      ? "/placeholder.svg"
+      : resolvedImage
+    : null;
 
   return (
     <motion.div
@@ -33,7 +34,7 @@ export function CategoryCard({ category, onEdit, onDelete }: CategoryCardProps) 
             src={imageUrl} 
             alt={category.name}
             className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-            onError={() => setImageUrl("/placeholder.svg")}
+            onError={() => setFailedSrc(resolvedImage)}
           />
         ) : (
           <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-primary/10 to-primary/5">
