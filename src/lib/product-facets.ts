@@ -32,7 +32,7 @@ export interface FacetState {
 }
 
 const RESERVED = new Set([
-  "q", "category", "brand", "price_min", "price_max", "in_stock", "express", "rating", "sort", "page", "size",
+  "q", "category", "brand", "price_min", "price_max", "in_stock", "express", "rating", "sort", "page", "size", "focus", "view",
 ]);
 
 export const emptyFacetState = (): FacetState => ({
@@ -91,13 +91,21 @@ export function serializeFacetState(s: FacetState): URLSearchParams {
 
 export const slug = (v?: string) => (v ?? "").trim().toLowerCase().replace(/\s+/g, "-");
 
+type ProductWithFacetExtras = Product & {
+  supplierRating?: number;
+  rating?: number;
+  fastDelivery?: boolean;
+  expressFulfillment?: boolean;
+  sku?: string;
+};
+
 export function getProductRating(p: Product): number {
-  const anyP = p as any;
-  return Number(anyP.sellerRating ?? anyP.supplierRating ?? anyP.rating ?? 0) || 0;
+  const extra = p as ProductWithFacetExtras;
+  return Number(extra.sellerRating ?? extra.supplierRating ?? extra.rating ?? 0) || 0;
 }
 export function isExpress(p: Product): boolean {
-  const anyP = p as any;
-  return !!(anyP.isExpressDelivery ?? anyP.fastDelivery ?? anyP.expressFulfillment);
+  const extra = p as ProductWithFacetExtras;
+  return !!(extra.isExpressDelivery ?? extra.fastDelivery ?? extra.expressFulfillment);
 }
 
 /** Tokens a product exposes for an attribute (used for matching and counting). */
@@ -141,7 +149,7 @@ export function matches(
       p.attributeValues?.some((v) => v.attributeDefinitionId === a.attributeDefinitionId &&
         (v.stringValue ?? "").toLowerCase().includes(q)));
     if (!(p.name?.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q)
-      || (p as any).sku?.toLowerCase?.().includes(q) || searchableHit)) return false;
+      || (p as ProductWithFacetExtras).sku?.toLowerCase?.().includes(q) || searchableHit)) return false;
   }
   if (catIds && !catIds.has(p.categoryId)) return false;
   if (skip !== "brand" && s.brands.length && !s.brands.includes(slug(p.brandName))) return false;

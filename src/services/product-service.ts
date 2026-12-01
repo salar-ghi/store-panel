@@ -37,6 +37,8 @@ export function buildProductQueryParams(query: ProductPagedQuery): Record<string
   if (query.inStock) params.inStock = true;
   if (query.minPrice != null) params.minPrice = query.minPrice;
   if (query.maxPrice != null) params.maxPrice = query.maxPrice;
+  if (query.status) params.status = query.status;
+  if (query.stockHealth) params.stockHealth = query.stockHealth;
   return params;
 }
 

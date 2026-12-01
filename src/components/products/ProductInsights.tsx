@@ -1,6 +1,6 @@
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Product } from "@/types/product";
+import { Product, ProductFocusFilter } from "@/types/product";
 import { computeCatalogHealth, computeProductMarginPercent } from "@/lib/dashboard-insights";
 import { formatPersianNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -11,6 +11,7 @@ interface ProductInsightsProps {
   totalCount: number;
   /** "catalog" = stats cover every product; "page" = stats cover the current page only. */
   scope: "catalog" | "page";
+  activeFocus?: ProductFocusFilter;
   isLoading?: boolean;
   onShowLowStock?: () => void;
   onShowOutOfStock?: () => void;
@@ -38,6 +39,7 @@ export function ProductInsights({
   products,
   totalCount,
   scope,
+  activeFocus = "all",
   isLoading,
   onShowLowStock,
   onShowOutOfStock,
@@ -130,13 +132,18 @@ export function ProductInsights({
           </div>
         );
 
+        const isActive =
+          (t.key === "low" && activeFocus === "low_stock") ||
+          (t.key === "out" && activeFocus === "out_of_stock");
+
         return (
           <Card
             key={t.key}
             className={cn(
-              "p-3 shadow-none transition-colors",
+              "p-3 shadow-sm transition-all",
               t.key === "margin" && "col-span-2 lg:col-span-1",
-              interactive && cn("cursor-pointer", styles.ring)
+              interactive && cn("cursor-pointer", styles.ring),
+              isActive && "ring-2 ring-primary border-primary/60 bg-primary/5"
             )}
           >
             {interactive ? (

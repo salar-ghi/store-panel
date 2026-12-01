@@ -19,20 +19,25 @@ const timeRanges: { value: TimeRange; label: string }[] = [
 export function TimeRangeFilter({ value, onChange, className }: TimeRangeFilterProps) {
   return (
     <div className={cn("flex items-center gap-1 p-1 bg-muted rounded-lg", className)}>
-      {timeRanges.map((range) => (
-        <Button
-          key={range.value}
-          variant={value === range.value ? "default" : "ghost"}
-          size="sm"
-          onClick={() => onChange(range.value)}
-          className={cn(
-            "text-xs transition-all",
-            value === range.value && "shadow-sm"
-          )}
-        >
-          {range.label}
-        </Button>
-      ))}
+      {timeRanges.map((range) => {
+        const active = value === range.value;
+        return (
+          <Button
+            key={range.value}
+            type="button"
+            data-active={active ? "true" : "false"}
+            variant={active ? "default" : "ghost"}
+            size="sm"
+            onClick={() => onChange(range.value)}
+            className={cn(
+              "text-xs transition-all",
+              active && "bg-background text-foreground shadow-sm hover:bg-background/95"
+            )}
+          >
+            {range.label}
+          </Button>
+        );
+      })}
     </div>
   );
 }

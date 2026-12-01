@@ -196,6 +196,21 @@ export interface UpdateProductRequest {
   contentBlocks?: ProductContentBlock[];
 }
 
+// Global (cross-category) facet fields, indexed on every product.
+export interface ProductGlobalFacetFields {
+  /** Fast delivery / express fulfillment eligibility. */
+  isExpressDelivery?: boolean;
+  /** Seller / supplier rating 0–5. */
+  sellerRating?: number;
+}
+
+export type ProductFocusFilter =
+  | 'all'
+  | 'low_stock'
+  | 'out_of_stock'
+  | 'active'
+  | 'inactive';
+
 /** Query for GET /api/Product/products with server-side paging and filters. */
 export interface ProductPagedQuery {
   /** 1-based page number. */
@@ -210,43 +225,9 @@ export interface ProductPagedQuery {
   inStock?: boolean;
   minPrice?: number;
   maxPrice?: number;
-}
-
-export interface ProductPagedResult {
-  items: Product[];
-  totalCount: number;
-  pageIndex: number;
-  pageSize: number;
-  /**
-   * true  → backend returned a paged envelope ({ items, totalCount }) for this page only.
-   * false → backend returned the whole catalog as a plain array (paging not supported yet);
-   *         callers should filter/paginate client-side.
-   */
-  serverPaged: boolean;
-}
-
-// Global (cross-category) facet fields, indexed on every product.
-export interface ProductGlobalFacetFields {
-  /** Fast delivery / express fulfillment eligibility. */
-  isExpressDelivery?: boolean;
-  /** Seller / supplier rating 0–5. */
-  sellerRating?: number;
-}
-
-/** Query for GET /api/Product/products with server-side paging. */
-export interface ProductPagedQuery {
-  /** 1-based page number. */
-  page?: number;
-  pageSize?: number;
-  search?: string;
-  categoryId?: number;
-  /** e.g. name_asc, price_desc, stock_asc */
-  sortBy?: string;
-  /** Brand slugs. */
-  brands?: string[];
-  inStock?: boolean;
-  minPrice?: number;
-  maxPrice?: number;
+  /** Optional operational focus filters for server-side endpoints. */
+  status?: 'active' | 'inactive';
+  stockHealth?: 'low' | 'out';
 }
 
 export interface ProductPagedResult {
@@ -255,6 +236,10 @@ export interface ProductPagedResult {
   pageIndex: number;
   pageSize: number;
   totalPages: number;
-  /** False when the backend returned the whole catalog as a plain array (legacy). */
+  /**
+   * true  → backend returned a paged envelope ({ items, totalCount }) for this page only.
+   * false → backend returned the whole catalog as a plain array (paging not supported yet);
+   *         callers should filter/paginate client-side.
+   */
   serverPaged: boolean;
 }
