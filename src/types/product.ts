@@ -196,10 +196,65 @@ export interface UpdateProductRequest {
   contentBlocks?: ProductContentBlock[];
 }
 
+/** Query for GET /api/Product/products with server-side paging and filters. */
+export interface ProductPagedQuery {
+  /** 1-based page number. */
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  categoryId?: number;
+  /** e.g. "name_asc", "price_desc", "stock_asc" */
+  sortBy?: string;
+  /** Brand slugs (sent as a comma-separated list). */
+  brands?: string[];
+  inStock?: boolean;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+export interface ProductPagedResult {
+  items: Product[];
+  totalCount: number;
+  pageIndex: number;
+  pageSize: number;
+  /**
+   * true  → backend returned a paged envelope ({ items, totalCount }) for this page only.
+   * false → backend returned the whole catalog as a plain array (paging not supported yet);
+   *         callers should filter/paginate client-side.
+   */
+  serverPaged: boolean;
+}
+
 // Global (cross-category) facet fields, indexed on every product.
 export interface ProductGlobalFacetFields {
   /** Fast delivery / express fulfillment eligibility. */
   isExpressDelivery?: boolean;
   /** Seller / supplier rating 0–5. */
   sellerRating?: number;
+}
+
+/** Query for GET /api/Product/products with server-side paging. */
+export interface ProductPagedQuery {
+  /** 1-based page number. */
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  categoryId?: number;
+  /** e.g. name_asc, price_desc, stock_asc */
+  sortBy?: string;
+  /** Brand slugs. */
+  brands?: string[];
+  inStock?: boolean;
+  minPrice?: number;
+  maxPrice?: number;
+}
+
+export interface ProductPagedResult {
+  items: Product[];
+  totalCount: number;
+  pageIndex: number;
+  pageSize: number;
+  totalPages: number;
+  /** False when the backend returned the whole catalog as a plain array (legacy). */
+  serverPaged: boolean;
 }

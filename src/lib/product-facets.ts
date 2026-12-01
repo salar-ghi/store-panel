@@ -32,7 +32,7 @@ export interface FacetState {
 }
 
 const RESERVED = new Set([
-  "q", "category", "brand", "price_min", "price_max", "in_stock", "express", "rating", "sort",
+  "q", "category", "brand", "price_min", "price_max", "in_stock", "express", "rating", "sort", "page", "size",
 ]);
 
 export const emptyFacetState = (): FacetState => ({
@@ -185,6 +185,22 @@ export function sortProducts(list: Product[], sort: string): Product[] {
     if (field === "rating") return (getProductRating(a) - getProductRating(b)) * m;
     return a.name.localeCompare(b.name, "fa") * m;
   });
+}
+
+/** Sale price / cost price margin in percent, or null when cost is unknown. */
+export function getProductMargin(p: Product): number | null {
+  const batch = p.prices?.find((x) => x.amount > 0 && x.costPrice > 0);
+  if (!batch) return null;
+  return ((batch.amount - batch.costPrice) / batch.amount) * 100;
+}
+
+export type StockHealth = "out" | "low" | "ok";
+
+export function getStockHealth(p: Product): StockHealth {
+  const stock = getProductStock(p);
+  if (stock <= 0) return "out";
+  const threshold = p.stock?.reorderThreshold || p.reorderLevel || 5;
+  return stock <= threshold ? "low" : "ok";
 }
 
 export function countActive(s: FacetState): number {
