@@ -25,6 +25,10 @@ export function modulePermissionKeys(moduleId: string): string[] {
   return module?.features.flatMap(([feature]: readonly [string, string]) => ACCESS_ACTIONS.map(({ id }) => `${module.id}.${feature}.${id}`)) ?? [];
 }
 
+export function allCatalogPermissionKeys(): string[] {
+  return ACCESS_MODULES.flatMap((module) => modulePermissionKeys(module.id));
+}
+
 export const permissionSchema = z.string().refine(
   (value) => ACCESS_MODULES.some((module) => modulePermissionKeys(module.id).includes(value)),
   "دسترسی انتخاب‌شده معتبر نیست",

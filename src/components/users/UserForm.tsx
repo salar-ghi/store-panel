@@ -1,30 +1,50 @@
-
 import React, { useState } from "react";
 import { z } from "zod";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { UserService } from "@/services/user-service";
 import { toast } from "@/components/ui/use-toast";
-import { Form } from "@/components/ui/form";
+import {
+  Form,
+  FormField,
+  FormItem,
+  FormMessage,
+} from "@/components/ui/form";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { BasicInfoSection } from "./form-sections/BasicInfoSection";
 import { DescriptionSection } from "./form-sections/DescriptionSection";
 import { AdminToggleSection } from "./form-sections/AdminToggleSection";
 import { RolesSection } from "./form-sections/RolesSection";
+import { AccessSelector } from "./AccessSelector";
+import { adminPermissionPayload, permissionSchema, requiredPermissionsSchema } from "@/lib/access";
 import { UserPlus, Loader2, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
-const formSchema = z.object({
-  firstName: z.string().min(2, "نام باید حداقل ۲ کاراکتر باشد"),
-  lastName: z.string().min(2, "نام خانوادگی باید حداقل ۲ کاراکتر باشد"),
-  email: z.string().email("لطفاً یک ایمیل معتبر وارد کنید"),
-  phoneNumber: z.string().min(10, "لطفاً یک شماره تلفن معتبر وارد کنید"),
-  description: z.string().optional(),
-  roleIds: z.array(z.string()).min(1, "حداقل یک نقش انتخاب کنید"),
-  isAdmin: z.boolean().default(false),
-});
+const formSchema = z
+  .object({
+    firstName: z.string().min(2, "نام باید حداقل ۲ کاراکتر باشد"),
+    lastName: z.string().min(2, "نام خانوادگی باید حداقل ۲ کاراکتر باشد"),
+    email: z.string().email("لطفاً یک ایمیل معتبر وارد کنید"),
+    phoneNumber: z.string().min(10, "لطفاً یک شماره تلفن معتبر وارد کنید"),
+    description: z.string().optional(),
+    roleIds: z.array(z.string()).min(1, "حداقل یک نقش انتخاب کنید"),
+    isAdmin: z.boolean().default(false),
+    permissions: z.array(permissionSchema).default([]),
+  })
+  .superRefine((values, ctx) => {
+    if (values.isAdmin) {
+      const check = requiredPermissionsSchema.safeParse(values.permissions);
+      if (!check.success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["permissions"],
+          message: "برای مدیر جدید حداقل یک بخش و نوع دسترسی را به‌صورت صریح انتخاب کنید",
+        });
+      }
+    }
+  });
 
 type FormValues = z.infer<typeof formSchema>;
 
@@ -37,7 +57,7 @@ export function UserForm({ onUserAdded }: UserFormProps) {
   const [currentStep, setCurrentStep] = useState(1);
 
   const { data: roles = [] } = useQuery({
-    queryKey: ['roles'],
+    queryKey: ["roles"],
     queryFn: UserService.getAllRoles,
   });
 
@@ -51,8 +71,11 @@ export function UserForm({ onUserAdded }: UserFormProps) {
       description: "",
       roleIds: [],
       isAdmin: false,
+      permissions: [],
     },
   });
+
+  const isAdmin = useWatch({ control: form.control, name: "isAdmin" });
 
   const onSubmit = async (data: FormValues) => {
     setIsSubmitting(true);
@@ -65,28 +88,23 @@ export function UserForm({ onUserAdded }: UserFormProps) {
         description: data.description,
         roleIds: data.roleIds,
         isAdmin: data.isAdmin,
+        permissions: adminPermissionPayload(data.isAdmin, data.permissions),
       });
 
       toast({
         title: "کاربر ایجاد شد",
-        description: `کاربر ${data.firstName} ${data.lastName} با موفقیت ایجاد شد!`,
+        description: `کاربر ${data.firstName} ${data.lastName} با موفقیت ایجاد شد`,
       });
-      
-      if (data.isAdmin) {
-        toast({
-          title: "نقش مدیر اختصاص داده شد",
-          description: "به این کاربر دسترسی‌های مدیریتی داده شده است",
-        });
-      }
-      
+
       form.reset();
       setCurrentStep(1);
       onUserAdded();
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const errObj = error as { response?: { data?: { message?: string } } };
       toast({
         title: "خطا",
-        description: error.response?.data?.message || "خطا در ایجاد کاربر",
-        variant: "destructive"
+        description: errObj.response?.data?.message || "خطا در ایجاد کاربر",
+        variant: "destructive",
       });
     } finally {
       setIsSubmitting(false);
@@ -99,7 +117,7 @@ export function UserForm({ onUserAdded }: UserFormProps) {
   ];
 
   const validateStep1 = async () => {
-    const result = await form.trigger(['firstName', 'lastName', 'email', 'phoneNumber']);
+    const result = await form.trigger(["firstName", "lastName", "email", "phoneNumber"]);
     if (result) {
       setCurrentStep(2);
     }
@@ -160,10 +178,10 @@ export function UserForm({ onUserAdded }: UserFormProps) {
                         <p className="text-sm text-muted-foreground">مشخصات اولیه کاربر جدید را وارد کنید</p>
                       </div>
                     </div>
-                    
+
                     <BasicInfoSection form={form} />
                     <DescriptionSection form={form} />
-                    
+
                     <div className="flex justify-end pt-4">
                       <Button
                         type="button"
@@ -200,12 +218,25 @@ export function UserForm({ onUserAdded }: UserFormProps) {
                     </div>
 
                     <AdminToggleSection form={form} />
-                    
-                    <RolesSection 
-                      form={form}
-                      roles={roles}
-                    />
-                    
+
+                    {isAdmin && (
+                      <FormField
+                        control={form.control}
+                        name="permissions"
+                        render={({ field }) => (
+                          <FormItem>
+                            <AccessSelector
+                              value={Array.isArray(field.value) ? field.value : []}
+                              onChange={field.onChange}
+                            />
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+
+                    <RolesSection form={form} roles={roles} />
+
                     <div className="flex justify-between gap-4 pt-4">
                       <Button
                         type="button"
@@ -216,7 +247,7 @@ export function UserForm({ onUserAdded }: UserFormProps) {
                         <span className="rotate-180">←</span>
                         مرحله قبل
                       </Button>
-                      
+
                       <Button
                         type="submit"
                         disabled={isSubmitting}

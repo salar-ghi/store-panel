@@ -1,4 +1,3 @@
-
 export interface LoginRequest {
   PhoneNumber: string;
   password: string;
@@ -11,14 +10,33 @@ export interface SignupRequest {
   role: string;
 }
 
-export interface AuthResponse {
-  token: string;
-  user: User;
+export interface AuthPayload {
+  token?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  user?: User;
+}
+
+/**
+ * Supports both RetailEcommerce's ApiResponse<T> envelope:
+ *   { success: true, message: "...", data: { token, refreshToken, user } }
+ * and flat payloads:
+ *   { token, refreshToken, user }
+ */
+export interface AuthResponse extends AuthPayload {
+  success?: boolean;
+  message?: string;
+  data?: AuthPayload;
 }
 
 export interface User {
   id: string;
+  firstName?: string;
+  lastName?: string;
   username: string;
+  email?: string;
   phoneNumber: string;
-  role: string;
+  role?: string;
+  roles?: string[];
+  permissions?: string[];
 }

@@ -1,9 +1,17 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { User, LoginRequest, SignupRequest, AuthResponse } from '@/types/auth';
+import { User, LoginRequest, SignupRequest, AuthResponse, AuthPayload } from '@/types/auth';
 import apiClient from '@/lib/api-client';
 import { toast } from 'sonner';
-import { setToken, clearToken, isTokenValid, getToken } from '@/lib/token';
+import { persianNotification } from '@/lib/notification-message';
+import {
+  setToken,
+  setRefreshToken,
+  clearToken,
+  isTokenValid,
+  getToken,
+  parseJwtRoles,
+} from '@/lib/token';
 
 interface AuthState {
   user: User | null;
@@ -17,9 +25,21 @@ interface AuthState {
   checkAuth: () => boolean;
 }
 
+/**
+ * Unwraps both RetailEcommerce's ApiResponse<T> (`{ success, data: { token, refreshToken, user } }`)
+ * and direct `{ token, refreshToken, user }` responses.
+ */
+export function unwrapAuthPayload(raw: AuthResponse | null | undefined): AuthPayload {
+  if (!raw || typeof raw !== 'object') return {};
+  if (raw.data && typeof raw.data === 'object') {
+    return raw.data;
+  }
+  return raw;
+}
+
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set, get) => ({
+    (set) => ({
       user: null,
       token: null,
       isAuthenticated: false,
@@ -33,7 +53,9 @@ export const useAuthStore = create<AuthState>()(
           clearToken();
           set({ user: null, token: null, isAuthenticated: false });
           if (hadToken) {
-            toast.error('نشست شما منقضی شده است، لطفاً دوباره وارد شوید');
+            toast.error('نشست شما منقضی شده است، لطفاً دوباره وارد شوید', {
+              id: 'auth-session-expired',
+            });
           }
           return false;
         }
@@ -42,73 +64,126 @@ export const useAuthStore = create<AuthState>()(
 
       login: async (credentials) => {
         try {
-          // Dev shortcut
-          if (credentials.PhoneNumber === "admin" && credentials.password === "123456") {
+          // Offline dev shortcut ONLY when no backend API URL is configured
+          if (
+            !import.meta.env.VITE_API_URL &&
+            credentials.PhoneNumber === 'admin' &&
+            credentials.password === '123456'
+          ) {
             const adminUser: User = {
-              id: "1",
-              username: "admin",
-              phoneNumber: "1234567890",
-              role: "admin"
+              id: '1',
+              username: 'admin',
+              phoneNumber: '1234567890',
+              role: 'Admin',
+              roles: ['Admin'],
             };
-            setToken("dev-token");
+            setToken('dev-token');
             set({
               user: adminUser,
-              token: "dev-token",
+              token: 'dev-token',
               isAuthenticated: true,
               isLoading: false,
             });
-            toast.success('Logged in as admin');
+            toast.success(persianNotification('Logged in as admin'), { id: 'auth-login-ok' });
             return;
           }
 
           set({ isLoading: true, error: null });
           const response = await apiClient.post<AuthResponse>('/api/Auth/login', credentials);
-          const { token, user } = response.data;
+          const payload = unwrapAuthPayload(response.data);
+          const resolvedToken = (payload.token || payload.accessToken || '').trim();
 
-          setToken(token);
+          if (!resolvedToken || resolvedToken === 'undefined') {
+            throw new Error('توکن معتبر از سرور دریافت نشد');
+          }
+
+          const jwtRoles = parseJwtRoles(resolvedToken);
+          const rawUser = payload.user;
+          const roles =
+            rawUser?.roles && rawUser.roles.length > 0
+              ? rawUser.roles
+              : jwtRoles.length > 0
+              ? jwtRoles
+              : rawUser?.role
+              ? [rawUser.role]
+              : [];
+
+          const normalizedUser: User = rawUser
+            ? {
+                ...rawUser,
+                roles,
+                role: rawUser.role || roles[0] || '',
+              }
+            : {
+                id: '',
+                username: credentials.PhoneNumber,
+                phoneNumber: credentials.PhoneNumber,
+                roles,
+                role: roles[0] || '',
+              };
+
+          setToken(resolvedToken);
+          if (payload.refreshToken) {
+            setRefreshToken(payload.refreshToken);
+          }
+
           set({
-            user,
-            token,
+            user: normalizedUser,
+            token: resolvedToken,
             isAuthenticated: true,
             isLoading: false,
+            error: null,
           });
 
-          toast.success('Logged in successfully');
-        } catch (error: any) {
-          const message = error.response?.data?.message || 'خطا، دوباره تلاش کنید';
-          set({ error: message, isLoading: false });
-          toast.error(message);
+          toast.success(persianNotification('Logged in successfully'), { id: 'auth-login-ok' });
+        } catch (error: unknown) {
+          const errObj = error as { response?: { data?: { message?: string } }; message?: string };
+          const rawMsg = errObj.response?.data?.message || errObj.message || '';
+          const message = persianNotification(rawMsg, 'نام کاربری یا رمز عبور اشتباه است');
+          set({ error: message, isLoading: false, isAuthenticated: false, token: null });
+          toast.error(message, { id: 'auth-login-err' });
         }
       },
+
       signup: async (userData) => {
         try {
           set({ isLoading: true, error: null });
           await apiClient.post('/api/Auth/signup', userData);
           set({ isLoading: false });
-          toast.success('Account created successfully');
-        } catch (error: any) {
-          const message = error.response?.data?.message || 'Failed to create account';
+          toast.success(persianNotification('Account created successfully'), {
+            id: 'auth-signup-ok',
+          });
+        } catch (error: unknown) {
+          const errObj = error as { response?: { data?: { message?: string } }; message?: string };
+          const rawMsg = errObj.response?.data?.message || errObj.message || '';
+          const message = persianNotification(rawMsg, 'ایجاد حساب کاربری ناموفق بود');
           set({ error: message, isLoading: false });
-          toast.error(message);
+          toast.error(message, { id: 'auth-signup-err' });
         }
       },
+
       logout: (opts) => {
         clearToken();
         set({ user: null, token: null, isAuthenticated: false });
         if (!opts?.silent) {
-          toast.success(opts?.expired ? 'نشست منقضی شد' : 'Logged out successfully');
+          toast.success(
+            opts?.expired ? 'نشست منقضی شد' : persianNotification('Logged out successfully'),
+            { id: 'auth-logout' },
+          );
         }
       },
     }),
     {
       name: 'auth-store',
-    }
-  )
+    },
+  ),
 );
 
-// Sync persisted state with token validity on app boot
+// Sync persisted state with token validity on app boot & purge legacy poisoned tokens
 if (typeof window !== 'undefined') {
-  if (!isTokenValid()) {
+  const currentToken = getToken();
+  const invalidDevTokenOnLiveApi = Boolean(import.meta.env.VITE_API_URL) && currentToken === 'dev-token';
+  if (!isTokenValid() || invalidDevTokenOnLiveApi) {
     clearToken();
     useAuthStore.setState({ isAuthenticated: false, token: null, user: null });
   }

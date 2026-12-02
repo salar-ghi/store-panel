@@ -1,4 +1,3 @@
-
 export interface User {
   id: string;
   firstName: string;
@@ -8,13 +7,14 @@ export interface User {
   phoneNumber: string;
   description?: string;
   roles: string[];
+  permissions?: string[];
   isAdmin?: boolean;
 }
 
 export interface Role {
   id: string;
   name: string;
-  permissions?: string[]; // Optional field for future permission-based access control
+  permissions?: string[];
 }
 
 export interface CreateUserRequest {
@@ -25,12 +25,13 @@ export interface CreateUserRequest {
   phoneNumber: string;
   description?: string;
   roleIds: string[];
-  isAdmin?: boolean; 
+  isAdmin?: boolean;
+  permissions?: string[];
 }
 
 export interface CreateRoleRequest {
   name: string;
-  permissions?: string[]; // Optional field for future permission-based access control
+  permissions?: string[];
 }
 
 export interface UpdateUserRequest {
@@ -41,6 +42,7 @@ export interface UpdateUserRequest {
   description?: string;
   roleIds: string[];
   isAdmin?: boolean;
+  permissions?: string[];
 }
 
 export type Permission = 'read' | 'write' | 'update' | 'delete' | 'all';

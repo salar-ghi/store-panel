@@ -16,6 +16,7 @@ import { Loader2, Shield, PlusCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { RoleGrantsForm } from "@/components/users/RoleGrantsForm";
+import { permissionLabel } from "@/lib/access";
 
 export default function RoleGrants() {
   const { data: roles, isLoading, error, refetch } = useQuery({
@@ -88,21 +89,8 @@ export default function RoleGrants() {
                         <div className="flex flex-wrap gap-1">
                           {role.permissions && role.permissions.length > 0 ? (
                             role.permissions.map((permission, index) => (
-                              <Badge 
-                                key={index} 
-                                className={`
-                                  ${permission === 'read' ? 'bg-blue-500' : ''}
-                                  ${permission === 'write' ? 'bg-green-500' : ''}
-                                  ${permission === 'update' ? 'bg-yellow-500' : ''}
-                                  ${permission === 'delete' ? 'bg-red-500' : ''}
-                                  ${permission === 'all' ? 'bg-purple-500' : ''}
-                                `}
-                              >
-                                {permission === 'read' && 'خواندن'}
-                                {permission === 'write' && 'نوشتن'}
-                                {permission === 'update' && 'به‌روزرسانی'}
-                                {permission === 'delete' && 'حذف'}
-                                {permission === 'all' && 'همه دسترسی‌ها'}
+                              <Badge key={`${permission}-${index}`} variant="outline" className="text-xs">
+                                {permissionLabel(permission)}
                               </Badge>
                             ))
                           ) : (

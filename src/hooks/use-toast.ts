@@ -39,7 +39,7 @@ type ActionType = typeof actionTypes;
 type Action =
   | {
       type: ActionType["ADD_TOAST"];
-      toast: Omit<ToasterToast, "id">;
+      toast: ToasterToast;
     }
   | {
       type: ActionType["UPDATE_TOAST"];
@@ -82,7 +82,7 @@ export const reducer = (state: State, action: Action): State => {
       return {
         ...state,
         toasts: [
-          { ...action.toast, id: genId() },
+          action.toast,
           ...state.toasts,
         ].slice(0, TOAST_LIMIT),
       };
@@ -162,6 +162,7 @@ function toast(props: Toast) {
     type: "ADD_TOAST",
     toast: {
       ...props,
+      id,
       open: true,
       onOpenChange: (open) => {
         if (!open) dismiss();

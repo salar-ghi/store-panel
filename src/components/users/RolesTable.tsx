@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/table";
 import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { permissionLabel } from "@/lib/access";
 
 export function RolesTable() {
   const { data: roles, isLoading, error } = useQuery({
@@ -51,8 +52,8 @@ export function RolesTable() {
                 <div className="flex flex-wrap gap-1">
                   {role.permissions && role.permissions.length > 0 ? (
                     role.permissions.map((permission, index) => (
-                      <Badge key={index} variant="outline" className="ml-1">
-                        {permission}
+                      <Badge key={`${permission}-${index}`} variant="outline" className="ml-1 text-xs">
+                        {permissionLabel(permission)}
                       </Badge>
                     ))
                   ) : (

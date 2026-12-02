@@ -270,6 +270,7 @@ export const BehaviorService = {
     try {
       const { data } = await apiClient.get<ApiActivityIngestionStatsDto>(
         `${ACTIVITY_BASE}/ingestion/stats`,
+        { _skipAuthLogout: true },
       );
       return data ?? null;
     } catch {

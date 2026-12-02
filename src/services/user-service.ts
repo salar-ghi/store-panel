@@ -20,10 +20,10 @@ export class UserService {
       if (params?.search) cleanParams.search = params.search;
       if (params?.sortBy) cleanParams.sortBy = params.sortBy;
 
-      const response = await apiClient.get<any>('/api/User/users', { params: cleanParams });
-      const data = response.data;
+      const response = await apiClient.get<unknown>('/api/User/users', { params: cleanParams });
+      const data = response.data as Record<string, unknown> | User[];
 
-      const transformUser = (u: any): User => ({
+      const transformUser = (u: User): User => ({
         ...u,
         isAdmin: Array.isArray(u.roles) ? u.roles.includes('Manager') : false,
       });
@@ -39,14 +39,14 @@ export class UserService {
       }
 
       const rawItems = data?.items ?? data?.data ?? data?.result ?? data?.value ?? [];
-      const items = (Array.isArray(rawItems) ? rawItems : []).map(transformUser);
+      const items = (Array.isArray(rawItems) ? (rawItems as User[]) : []).map(transformUser);
       const totalCount = data?.totalCount ?? data?.total ?? data?.count ?? items.length;
 
       return {
         items,
         totalCount: typeof totalCount === 'number' ? totalCount : items.length,
-        pageIndex: data?.pageIndex ?? pageIndex,
-        pageSize: data?.pageSize ?? pageSize,
+        pageIndex: typeof data?.pageIndex === 'number' ? data.pageIndex : pageIndex,
+        pageSize: typeof data?.pageSize === 'number' ? data.pageSize : pageSize,
       };
     } catch (error) {
       console.error('[user] GET /api/User/users failed:', error);
@@ -61,20 +61,13 @@ export class UserService {
   }
 
   static async createUser(userData: CreateUserRequest): Promise<User> {
-    // Generate username from first name and last name if not provided
-    if (!userData.username && userData.phoneNumber) {
-      userData.username = `${userData.phoneNumber}`;
-    }
-    
-    console.log('Creating user with data:', userData);
-    
-    try {
-      const response = await apiClient.post<User>('/api/User/users', userData);
-      return response.data;
-    } catch (error) {
-      console.error('Error creating user:', error);
-      throw error;
-    }
+    const payload: CreateUserRequest = {
+      ...userData,
+      username: userData.username || userData.phoneNumber,
+      permissions: Array.isArray(userData.permissions) ? userData.permissions : [],
+    };
+    const response = await apiClient.post<User>('/api/User/users', payload);
+    return response.data;
   }
 
   static async updateUser(id: string, userData: UpdateUserRequest): Promise<User> {

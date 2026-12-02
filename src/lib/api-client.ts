@@ -1,8 +1,23 @@
-import axios from 'axios';
-import { isTokenValid, getToken, clearToken, setToken } from './token';
+import axios, { InternalAxiosRequestConfig } from 'axios';
+import {
+  getToken,
+  getRefreshToken,
+  clearToken,
+  setToken,
+  setRefreshToken,
+} from './token';
 
-// const API_URL = 'https://localhost:5000';
 const API_URL = import.meta.env.VITE_API_URL;
+
+declare module 'axios' {
+  export interface AxiosRequestConfig {
+    /**
+     * When true, a 401 on this background/optional probe will NOT force a full-app logout.
+     */
+    _skipAuthLogout?: boolean;
+    _retry?: boolean;
+  }
+}
 
 const apiClient = axios.create({
   baseURL: API_URL,
@@ -22,11 +37,11 @@ export function forceLogout() {
 // Concurrency control for Refresh Token Rotation
 let isRefreshing = false;
 let failedQueue: Array<{
-  resolve: (value?: any) => void;
-  reject: (reason?: any) => void;
+  resolve: (value?: string | null) => void;
+  reject: (reason?: unknown) => void;
 }> = [];
 
-const processQueue = (error: any, token: string | null = null) => {
+const processQueue = (error: unknown, token: string | null = null) => {
   failedQueue.forEach((promise) => {
     if (error) {
       promise.reject(error);
@@ -37,33 +52,56 @@ const processQueue = (error: any, token: string | null = null) => {
   failedQueue = [];
 };
 
+interface RefreshEnvelope {
+  token?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  data?: {
+    token?: string;
+    accessToken?: string;
+    refreshToken?: string;
+  };
+}
+
 /**
  * Attempt to refresh the access token via backend refresh endpoint.
- * Works seamlessly with both HttpOnly cookie-based refresh and explicit token payload.
+ * Supports BOTH:
+ *  1) HttpOnly cookie-based refresh (`withCredentials: true`)
+ *  2) Explicit `{ refreshToken }` body + `ApiResponse<T>` (`data.token` / `data.refreshToken`) used by RetailEcommerce
  */
-async function refreshAuthToken(): Promise<string | null> {
+export async function refreshAuthToken(): Promise<string | null> {
   try {
-    const response = await axios.post<{ token?: string; accessToken?: string }>(
+    const storedRefreshToken = getRefreshToken();
+    const body = storedRefreshToken ? { refreshToken: storedRefreshToken } : {};
+
+    const response = await axios.post<RefreshEnvelope>(
       `${API_URL || ''}/api/Auth/refresh`,
-      {},
-      { withCredentials: true }
+      body,
+      { withCredentials: true },
     );
-    const newToken = response.data?.token || response.data?.accessToken;
-    if (newToken) {
+
+    const payload = response.data?.data ?? response.data;
+    const newToken = (payload?.token || payload?.accessToken || '').trim();
+    const nextRefresh = payload?.refreshToken?.trim();
+
+    if (newToken && newToken !== 'undefined') {
       setToken(newToken);
+      if (nextRefresh) {
+        setRefreshToken(nextRefresh);
+      }
       return newToken;
     }
     return null;
-  } catch (err) {
+  } catch {
     return null;
   }
 }
 
-// Request interceptor — attach access token if present and let FormData set its own multipart boundary
+// Request interceptor — attach valid access token if present and let FormData set its own multipart boundary
 apiClient.interceptors.request.use(
-  (config) => {
+  (config: InternalAxiosRequestConfig) => {
     const token = getToken();
-    if (token) {
+    if (token && token !== 'dev-token') {
       config.headers['Authorization'] = `Bearer ${token}`;
     }
     if (typeof FormData !== 'undefined' && config.data instanceof FormData) {
@@ -75,20 +113,25 @@ apiClient.interceptors.request.use(
     }
     return config;
   },
-  (error) => Promise.reject(error)
+  (error) => Promise.reject(error),
 );
 
-// Response interceptor — handle 401s and trigger Refresh Token Rotation
+// Response interceptor — handle 401s and trigger Refresh Token Rotation (403 Forbidden NEVER logs out)
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
     const status = error.response ? error.response.status : null;
     const isAuthEndpoint = originalRequest?.url?.toLowerCase().includes('/api/auth/');
+    const skipAuthLogout = Boolean(originalRequest?._skipAuthLogout);
+
+    if (status === 401 && skipAuthLogout) {
+      return Promise.reject(error);
+    }
 
     if (status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
       if (isRefreshing) {
-        return new Promise((resolve, reject) => {
+        return new Promise<string | null>((resolve, reject) => {
           failedQueue.push({ resolve, reject });
         })
           .then((token) => {
@@ -110,7 +153,6 @@ apiClient.interceptors.response.use(
           originalRequest.headers['Authorization'] = `Bearer ${refreshedToken}`;
           return apiClient(originalRequest);
         } else {
-          // If refresh failed or returns no token (and no HttpOnly session renewed)
           processQueue(new Error('Session refresh failed'), null);
           forceLogout();
           return Promise.reject(error);
@@ -124,12 +166,12 @@ apiClient.interceptors.response.use(
       }
     }
 
-    if (status === 401 && (!originalRequest || originalRequest._retry || isAuthEndpoint)) {
+    if (status === 401 && !isAuthEndpoint && (!originalRequest || originalRequest._retry)) {
       forceLogout();
     }
 
     return Promise.reject(error);
-  }
+  },
 );
 
 export default apiClient;
