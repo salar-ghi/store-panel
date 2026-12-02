@@ -17,6 +17,7 @@ const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Products = lazy(() => import("@/pages/Products"));
 const Orders = lazy(() => import("@/pages/Orders"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
+const BehaviorAnalytics = lazy(() => import("@/pages/BehaviorAnalytics"));
 const Promotions = lazy(() => import("@/pages/Promotions"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
@@ -201,6 +202,14 @@ const App = () => {
                   <ProtectedRoute>
                     <Layout>
                       <Analytics />
+                    </Layout>
+                  </ProtectedRoute>
+                } />
+
+                <Route path="/analytics/behavior" element={
+                  <ProtectedRoute>
+                    <Layout>
+                      <BehaviorAnalytics />
                     </Layout>
                   </ProtectedRoute>
                 } />

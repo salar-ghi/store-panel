@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import { Card } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, Pencil, X, Save, User as UserIcon, Mail, Phone, Shield, IdCard, AtSign, ShieldCheck } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { BasicInfoSection } from "./form-sections/BasicInfoSection";
@@ -24,10 +25,15 @@ import { DescriptionSection } from "./form-sections/DescriptionSection";
 import { AdminToggleSection } from "./form-sections/AdminToggleSection";
 import { RolesSection } from "./form-sections/RolesSection";
 
+const UserActivityPanel = lazy(() =>
+  import("./UserActivityPanel").then((m) => ({ default: m.UserActivityPanel }))
+);
+
 interface UserDetailsDialogProps {
   userId: string;
   open: boolean;
   onClose: () => void;
+  defaultTab?: "profile" | "activity" | "goals";
 }
 
 const editSchema = z.object({
@@ -42,9 +48,10 @@ const editSchema = z.object({
 
 type EditValues = z.infer<typeof editSchema>;
 
-export function UserDetailsDialog({ userId, open, onClose }: UserDetailsDialogProps) {
+export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile" }: UserDetailsDialogProps) {
   const queryClient = useQueryClient();
   const [isEditing, setIsEditing] = useState(false);
+  const [activeTab, setActiveTab] = useState<"profile" | "activity" | "goals">(defaultTab);
 
   const { data: user, isLoading, error } = useQuery({
     queryKey: ['user', userId],
@@ -105,10 +112,13 @@ export function UserDetailsDialog({ userId, open, onClose }: UserDetailsDialogPr
       queryClient.invalidateQueries({ queryKey: ['users'] });
       setIsEditing(false);
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
+        "بروزرسانی کاربر با خطا مواجه شد";
       toast({
         title: "خطا",
-        description: err?.response?.data?.message || "بروزرسانی کاربر با خطا مواجه شد",
+        description: msg,
         variant: "destructive",
       });
     },
@@ -116,6 +126,7 @@ export function UserDetailsDialog({ userId, open, onClose }: UserDetailsDialogPr
 
   const handleClose = () => {
     setIsEditing(false);
+    setActiveTab(defaultTab);
     onClose();
   };
 
@@ -186,7 +197,7 @@ export function UserDetailsDialog({ userId, open, onClose }: UserDetailsDialogPr
                   </div>
                 </div>
 
-                {!isEditing && (
+                {!isEditing && activeTab === "profile" && (
                   <Button
                     onClick={() => setIsEditing(true)}
                     size="sm"
@@ -202,29 +213,70 @@ export function UserDetailsDialog({ userId, open, onClose }: UserDetailsDialogPr
             {/* Body */}
             <div className="p-6">
               {!isEditing ? (
-                <div className="space-y-5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <InfoCard icon={<UserIcon className="w-4 h-4" />} label="نام و نام خانوادگی" value={fullName || "—"} />
-                    <InfoCard icon={<AtSign className="w-4 h-4" />} label="نام کاربری" value={user.username} />
-                    <InfoCard icon={<Mail className="w-4 h-4" />} label="ایمیل" value={user.email || "ثبت نشده"} />
-                    <InfoCard icon={<Phone className="w-4 h-4" />} label="شماره تماس" value={user.phoneNumber} dir="ltr" />
-                  </div>
+                <Tabs
+                  value={activeTab}
+                  onValueChange={(v) => setActiveTab(v as "profile" | "activity" | "goals")}
+                  dir="rtl"
+                  className="space-y-4"
+                >
+                  <TabsList className="grid w-full grid-cols-3">
+                    <TabsTrigger value="profile">اطلاعات کاربر</TabsTrigger>
+                    <TabsTrigger value="activity">رفتار و فعالیت</TabsTrigger>
+                    <TabsTrigger value="goals">KPI و اهداف</TabsTrigger>
+                  </TabsList>
 
-                  {user.description && (
-                    <Card className="p-4 bg-muted/30 border-dashed">
-                      <p className="text-xs font-medium text-muted-foreground mb-1">توضیحات</p>
-                      <p className="text-sm leading-relaxed">{user.description}</p>
-                    </Card>
-                  )}
+                  <TabsContent value="profile" className="space-y-5 mt-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <InfoCard icon={<UserIcon className="w-4 h-4" />} label="نام و نام خانوادگی" value={fullName || "—"} />
+                      <InfoCard icon={<AtSign className="w-4 h-4" />} label="نام کاربری" value={user.username} />
+                      <InfoCard icon={<Mail className="w-4 h-4" />} label="ایمیل" value={user.email || "ثبت نشده"} />
+                      <InfoCard icon={<Phone className="w-4 h-4" />} label="شماره تماس" value={user.phoneNumber} dir="ltr" />
+                    </div>
 
-                  <Separator />
+                    {user.description && (
+                      <Card className="p-4 bg-muted/30 border-dashed">
+                        <p className="text-xs font-medium text-muted-foreground mb-1">توضیحات</p>
+                        <p className="text-sm leading-relaxed">{user.description}</p>
+                      </Card>
+                    )}
 
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <IdCard className="w-3.5 h-3.5" />
-                    <span>شناسه کاربر:</span>
-                    <code className="font-mono bg-muted px-2 py-0.5 rounded text-[11px]">{user.id}</code>
-                  </div>
-                </div>
+                    <Separator />
+
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                      <IdCard className="w-3.5 h-3.5" />
+                      <span>شناسه کاربر:</span>
+                      <code className="font-mono bg-muted px-2 py-0.5 rounded text-[11px]">{user.id}</code>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="activity" className="mt-0">
+                    <Suspense
+                      fallback={
+                        <div className="flex justify-center py-10">
+                          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        </div>
+                      }
+                    >
+                      {activeTab === "activity" && (
+                        <UserActivityPanel userId={userId} mode="activity" />
+                      )}
+                    </Suspense>
+                  </TabsContent>
+
+                  <TabsContent value="goals" className="mt-0">
+                    <Suspense
+                      fallback={
+                        <div className="flex justify-center py-10">
+                          <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        </div>
+                      }
+                    >
+                      {activeTab === "goals" && (
+                        <UserActivityPanel userId={userId} mode="goals" />
+                      )}
+                    </Suspense>
+                  </TabsContent>
+                </Tabs>
               ) : (
                 <Form {...form}>
                   <form

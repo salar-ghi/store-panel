@@ -32,7 +32,8 @@ import {
   FileBarChart,
   LayoutGrid,
   ShieldCheck,
-  BookOpen
+  BookOpen,
+  Activity
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
@@ -108,6 +109,7 @@ const sidebarItems = [
   { title: "تخفیف‌ها", path: "/promotions", icon: Percent },
   { title: "کاربران", path: "/users", icon: Users },
   { title: "تحلیل‌ها", path: "/analytics", icon: BarChart3 },
+  { title: "رفتار و قیف فروش", path: "/analytics/behavior", icon: Activity },
   { title: "تنظیمات", path: "/settings", icon: Settings },
 ];
 

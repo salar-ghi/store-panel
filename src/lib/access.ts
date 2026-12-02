@@ -8,11 +8,11 @@ export const ACCESS_ACTIONS = [
 ] as const;
 
 export const ACCESS_MODULES = [
-  { id: "dashboard", label: "داشبورد و تحلیل", features: [["overview", "داشبورد"], ["analytics", "گزارش‌های تحلیلی"]] },
+  { id: "dashboard", label: "داشبورد و تحلیل", features: [["overview", "داشبورد"], ["analytics", "گزارش‌های تحلیلی"], ["behavior", "قیف فروش و رفتار کاربران"]] },
   { id: "catalog", label: "کاتالوگ", features: [["products", "محصولات"], ["categories", "دسته‌بندی و ویژگی‌ها"], ["brands", "برندها"], ["tags", "برچسب‌ها"]] },
   { id: "orders", label: "سفارش‌ها", features: [["orders", "ثبت و مدیریت سفارش"], ["returns", "مرجوعی‌ها"], ["analytics", "تحلیل سفارش‌ها"]] },
   { id: "inventory", label: "انبار", features: [["stock", "موجودی"], ["storage", "فضا، منطقه و قفسه"], ["inputs", "ورود کالا"]] },
-  { id: "users", label: "کاربران", features: [["users", "کاربران و مدیران"], ["roles", "نقش‌ها و دسترسی‌ها"], ["segments", "بخش‌بندی مشتریان"], ["baskets", "سبدهای خرید"]] },
+  { id: "users", label: "کاربران", features: [["users", "کاربران و مدیران"], ["roles", "نقش‌ها و دسترسی‌ها"], ["segments", "بخش‌بندی مشتریان"], ["baskets", "سبدهای خرید"], ["behavior", "رفتار و فعالیت کاربران"]] },
   { id: "suppliers", label: "تأمین‌کنندگان", features: [["suppliers", "مدیریت تأمین‌کنندگان"]] },
   { id: "marketing", label: "بازاریابی", features: [["promotions", "تخفیف‌ها"], ["banners", "بنرها"]] },
   { id: "finance", label: "امور مالی", features: [["overview", "نمای کلی"], ["transactions", "تراکنش‌ها"], ["approvals", "تأییدها"], ["bills", "صورتحساب‌ها"], ["payroll", "حقوق و دستمزد"], ["branches", "شعب و حساب‌ها"], ["reports", "گزارش‌های مالی"]] },
