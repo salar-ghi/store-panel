@@ -123,7 +123,7 @@ export default function Dashboard() {
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <Badge className="bg-white/15 text-primary-foreground border-white/20 hover:bg-white/20 gap-1.5 backdrop-blur-sm">
-                  <Sparkles className="h-3.5 w-3.5" />
+                  {/* <Sparkles className="h-3.5 w-3.5" /> */}
                   مرکز فرماندهی فروش
                 </Badge>
                 <span className="text-xs text-primary-foreground/85">
