@@ -30,7 +30,9 @@ import { BasketService } from "@/services/basket-service";
 import { Basket, BasketItem, BasketStatusLabels, BasketStatus } from "@/types/basket";
 import { formatPersianNumber, formatPrice } from "@/lib/format";
 import { formatPersianDate } from "@/lib/persian-date";
+import { parseApiError } from "@/lib/notify-error";
 import { cn } from "@/lib/utils";
+import { UsersAlertError } from "./UsersAlertError";
 
 const STATUS_STYLES: Record<BasketStatus, string> = {
   active: "bg-success/10 text-success border-success/20",
@@ -69,7 +71,7 @@ export function BasketsTab() {
   const [draftNotes, setDraftNotes] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<Basket | null>(null);
 
-  const { data: baskets = [], isLoading, isError } = useQuery({
+  const { data: baskets = [], isLoading, isError, error, refetch } = useQuery({
     queryKey: ["baskets"],
     queryFn: () => BasketService.list(),
     retry: false,
@@ -214,9 +216,17 @@ export function BasketsTab() {
               <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
             </div>
           ) : isError ? (
-            <div className="rounded-md border border-dashed p-10 text-center text-sm text-muted-foreground">
-              سرویس سبد خرید در دسترس نیست. اندپوینت <code>/api/Basket/baskets</code> را در بک‌اند فعال کنید.
-            </div>
+            parseApiError(error).isNotFound ? (
+              <div className="rounded-md border border-dashed p-10 text-center text-sm text-muted-foreground">
+                سرویس سبد خرید در دسترس نیست. اندپوینت <code>/api/Basket/baskets</code> را در بک‌اند فعال کنید.
+              </div>
+            ) : (
+              <UsersAlertError
+                error={error}
+                fallbackTitle="خطا در دریافت سبدهای خرید"
+                onRetry={() => refetch()}
+              />
+            )
           ) : filtered.length === 0 ? (
             <div className="rounded-md border border-dashed p-10 text-center text-sm text-muted-foreground">
               سبد خریدی یافت نشد

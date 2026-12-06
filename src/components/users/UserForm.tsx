@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { UserService } from "@/services/user-service";
 import { toast } from "@/components/ui/use-toast";
+import { parseApiError } from "@/lib/notify-error";
 import {
   Form,
   FormField,
@@ -18,6 +19,7 @@ import { DescriptionSection } from "./form-sections/DescriptionSection";
 import { AdminToggleSection } from "./form-sections/AdminToggleSection";
 import { RolesSection } from "./form-sections/RolesSection";
 import { AccessSelector } from "./AccessSelector";
+import { UsersAlertError } from "./UsersAlertError";
 import { adminPermissionPayload, permissionSchema, requiredPermissionsSchema } from "@/lib/access";
 import { UserPlus, Loader2, Sparkles } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -56,7 +58,11 @@ export function UserForm({ onUserAdded }: UserFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [currentStep, setCurrentStep] = useState(1);
 
-  const { data: roles = [] } = useQuery({
+  const {
+    data: roles = [],
+    error: rolesError,
+    refetch: refetchRoles,
+  } = useQuery({
     queryKey: ["roles"],
     queryFn: UserService.getAllRoles,
   });
@@ -100,10 +106,10 @@ export function UserForm({ onUserAdded }: UserFormProps) {
       setCurrentStep(1);
       onUserAdded();
     } catch (error: unknown) {
-      const errObj = error as { response?: { data?: { message?: string } } };
+      const parsed = parseApiError(error, "خطا در ایجاد کاربر");
       toast({
         title: "خطا",
-        description: errObj.response?.data?.message || "خطا در ایجاد کاربر",
+        description: parsed.userMessage,
         variant: "destructive",
       });
     } finally {
@@ -235,7 +241,15 @@ export function UserForm({ onUserAdded }: UserFormProps) {
                       />
                     )}
 
-                    <RolesSection form={form} roles={roles} />
+                    {rolesError ? (
+                      <UsersAlertError
+                        error={rolesError}
+                        fallbackTitle="خطا در بارگذاری نقش‌ها"
+                        onRetry={() => refetchRoles()}
+                      />
+                    ) : (
+                      <RolesSection form={form} roles={roles} />
+                    )}
 
                     <div className="flex justify-between gap-4 pt-4">
                       <Button

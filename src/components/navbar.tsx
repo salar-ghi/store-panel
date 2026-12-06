@@ -11,9 +11,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { useSidebarStore } from "@/store/sidebar-store";
 import { useAuthStore } from "@/store/auth-store";
-import { Menu, Search, User, LogOut, Bell } from "lucide-react";
+import { Menu, Search, User, LogOut, Bell, Settings as SettingsIcon, UserCheck } from "lucide-react";
 import { ThemeToggle } from "./theme-toggle";
 import { useNavigate } from "react-router-dom";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -23,6 +24,13 @@ export function Navbar() {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const [notificationCount, setNotificationCount] = useState(0);
+
+  const fullName = user ? `${user.firstName || ""} ${user.lastName || ""}`.trim() : "";
+  const displayTitle = user?.displayName?.trim() || fullName || user?.username || "حساب کاربری من";
+  const initials =
+    `${user?.firstName?.[0] || ""}${user?.lastName?.[0] || ""}`.trim().toUpperCase() ||
+    user?.username?.[0]?.toUpperCase() ||
+    "";
 
   const handleLogout = () => {
     logout();
@@ -130,23 +138,48 @@ export function Navbar() {
               size="icon"
               className="overflow-hidden rounded-full"
             >
-              <User className="h-5 w-5" />
+              {user?.avatarUrl || initials ? (
+                <Avatar className="h-8 w-8">
+                  <AvatarImage src={user?.avatarUrl || undefined} alt={displayTitle} className="object-cover" />
+                  <AvatarFallback className="bg-primary/10 text-primary text-xs font-semibold">
+                    {initials || <User className="h-4 w-4" />}
+                  </AvatarFallback>
+                </Avatar>
+              ) : (
+                <User className="h-5 w-5" />
+              )}
               <span className="sr-only">منوی کاربر</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>
-              {user ? user.username : 'حساب کاربری من'}
+          <DropdownMenuContent align="end" className="min-w-52">
+            <DropdownMenuLabel className="space-y-1">
+              <div className="font-semibold truncate">{displayTitle}</div>
+              {user?.username && displayTitle !== user.username && (
+                <div className="text-[11px] font-normal text-muted-foreground" dir="ltr">
+                  @{user.username}
+                </div>
+              )}
+              {user?.roles && user.roles.length > 0 && (
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {user.roles.slice(0, 2).map((r) => (
+                    <Badge key={r} variant="secondary" className="text-[10px]">
+                      {r}
+                    </Badge>
+                  ))}
+                </div>
+              )}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => navigate('/settings')} className="text-right">
-              پروفایل
+            <DropdownMenuItem onClick={() => navigate('/profile')} className="text-right cursor-pointer">
+              <UserCheck className="ml-2 h-4 w-4" />
+              پروفایل من
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={() => navigate('/settings')} className="text-right">
+            <DropdownMenuItem onClick={() => navigate('/settings')} className="text-right cursor-pointer">
+              <SettingsIcon className="ml-2 h-4 w-4" />
               تنظیمات
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={handleLogout} className="text-right">
+            <DropdownMenuItem onClick={handleLogout} className="text-right cursor-pointer">
               <LogOut className="ml-2 h-4 w-4" />
               خروج
             </DropdownMenuItem>

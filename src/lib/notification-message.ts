@@ -11,6 +11,10 @@ const translations: Record<string, string> = {
 
 export function persianNotification(value: string, fallback = "عملیات انجام نشد؛ لطفاً دوباره تلاش کنید"): string {
   if (translations[value]) return translations[value];
+  const missingPermMatch = value.match(/missing required permission\s+['"]?([a-z0-9_.-]+)['"]?/i);
+  if (missingPermMatch) {
+    return `دسترسی مجاز نیست؛ مجوز مورد نیاز (${missingPermMatch[1]}) برای حساب شما فعال نیست`;
+  }
   if (/timeout/i.test(value)) return "زمان پاسخ‌گویی سرور به پایان رسید؛ دوباره تلاش کنید";
   if (/\b401\b|unauthorized/i.test(value)) return "برای ادامه دوباره وارد شوید";
   if (/\b403\b|forbidden/i.test(value)) return "شما اجازه انجام این عملیات را ندارید";

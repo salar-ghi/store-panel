@@ -20,6 +20,7 @@ const Analytics = lazy(() => import("@/pages/Analytics"));
 const BehaviorAnalytics = lazy(() => import("@/pages/BehaviorAnalytics"));
 const Promotions = lazy(() => import("@/pages/Promotions"));
 const Settings = lazy(() => import("@/pages/Settings"));
+const Profile = lazy(() => import("@/pages/Profile"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 const Login = lazy(() => import("@/pages/Login"));
 const Brands = lazy(() => import("@/pages/Brands"));
@@ -57,11 +58,15 @@ function PageLoadingFallback() {
   );
 }
 
-// Create a client
+// Create a client — skip retries on deterministic client/auth errors (401, 403, 404)
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount, error) => {
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 401 || status === 403 || status === 404) return false;
+        return failureCount < 1;
+      },
       refetchOnWindowFocus: false,
     },
   },
@@ -226,6 +231,14 @@ const App = () => {
                   <ProtectedRoute>
                     <Layout>
                       <Settings />
+                    </Layout>
+                  </ProtectedRoute>
+                } />
+
+                <Route path="/profile" element={
+                  <ProtectedRoute>
+                    <Layout>
+                      <Profile />
                     </Layout>
                   </ProtectedRoute>
                 } />

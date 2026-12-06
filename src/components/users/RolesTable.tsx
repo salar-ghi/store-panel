@@ -12,9 +12,10 @@ import {
 import { Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { permissionLabel } from "@/lib/access";
+import { UsersAlertError } from "./UsersAlertError";
 
 export function RolesTable() {
-  const { data: roles, isLoading, error } = useQuery({
+  const { data: roles, isLoading, error, refetch } = useQuery({
     queryKey: ['roles'],
     queryFn: UserService.getAllRoles,
   });
@@ -29,9 +30,11 @@ export function RolesTable() {
 
   if (error) {
     return (
-      <div className="text-destructive text-center py-8">
-        خطا در بارگذاری نقش‌ها
-      </div>
+      <UsersAlertError
+        error={error}
+        fallbackTitle="خطا در بارگذاری نقش‌ها"
+        onRetry={() => refetch()}
+      />
     );
   }
 

@@ -1,11 +1,10 @@
 import { lazy, Suspense, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { UsersHeader } from "@/components/users/UsersHeader";
 import { UsersTabContent, RolesTabContent } from "@/components/users/UsersTabContent";
 import { UserDetailsDialog } from "@/components/users/UserDetailsDialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { useQuery } from "@tanstack/react-query";
-import { UserService } from "@/services/user-service";
 import { CustomerSegmentsTab } from "@/components/users/CustomerSegmentsTab";
 import { BasketsTab } from "@/components/users/BasketsTab";
 import { Loader2 } from "lucide-react";
@@ -23,6 +22,7 @@ const VALID_TABS = new Set<UsersTabKey>([
 ]);
 
 export default function Users() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get("tab") as UsersTabKey | null;
   const activeTab: UsersTabKey =
@@ -30,28 +30,13 @@ export default function Users() {
 
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
   const [dialogDefaultTab, setDialogDefaultTab] = useState<"profile" | "activity" | "goals">("profile");
-  const [refreshCounter, setRefreshCounter] = useState(0);
-
-  const { refetch: refetchUsers } = useQuery({
-    queryKey: ["users", refreshCounter],
-    queryFn: UserService.getAllUsers,
-    enabled: false,
-  });
-
-  const { refetch: refetchRoles } = useQuery({
-    queryKey: ["roles", refreshCounter],
-    queryFn: UserService.getAllRoles,
-    enabled: false,
-  });
 
   const handleUserAdded = () => {
-    refetchUsers();
-    setRefreshCounter((prev) => prev + 1);
+    queryClient.invalidateQueries({ queryKey: ["users"] });
   };
 
   const handleRoleAdded = () => {
-    refetchRoles();
-    setRefreshCounter((prev) => prev + 1);
+    queryClient.invalidateQueries({ queryKey: ["roles"] });
   };
 
   const handleUserClick = (

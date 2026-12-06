@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/form";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuthStore } from "@/store/auth-store";
+import { getSavedPreferredLandingPage } from "@/services/profile-service";
 
 const formSchema = z.object({
   PhoneNumber: z.string().min(3, {
@@ -33,7 +34,7 @@ export default function Login() {
   const [peekPassword, setPeekPassword] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { login, isLoading, error, isAuthenticated } = useAuthStore();
+  const { login, isLoading, error, isAuthenticated, user } = useAuthStore();
 
   useEffect(() => {
     if (searchParams.get('expired') === '1') {
@@ -52,9 +53,9 @@ export default function Login() {
 
   useEffect(() => {
     if (isAuthenticated) {
-      navigate("/");
+      navigate(getSavedPreferredLandingPage(user), { replace: true });
     }
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated, user, navigate]);
 
   async function onSubmit(values: z.infer<typeof formSchema>) {
     const loginData = {

@@ -64,7 +64,9 @@ export default function Dashboard() {
   const [timeRange, setTimeRange] = useState<TimeRange>("weekly");
   const [categoryId, setCategoryId] = useState<string>("all");
   const queryClient = useQueryClient();
-  const username = useAuthStore((s) => s.user?.username);
+  const authUser = useAuthStore((s) => s.user);
+  const fullName = authUser ? `${authUser.firstName || ""} ${authUser.lastName || ""}`.trim() : "";
+  const greetingName = authUser?.displayName?.trim() || fullName || authUser?.username;
 
   const { data: categories = [] } = useQuery({
     queryKey: ["analytics", "filter-categories"],
@@ -141,7 +143,7 @@ export default function Dashboard() {
               </div>
 
               <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
-                {username ? `سلام ${username}، نمای عملکرد فروشگاه` : "داشبورد هوشمند فروشگاه"}
+                {greetingName ? `سلام ${greetingName}، نمای عملکرد فروشگاه` : "داشبورد هوشمند فروشگاه"}
               </h1>
 
               <p className="max-w-2xl text-xs leading-relaxed text-primary-foreground/90 sm:text-sm">

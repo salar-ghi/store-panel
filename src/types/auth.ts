@@ -33,10 +33,24 @@ export interface User {
   id: string;
   firstName?: string;
   lastName?: string;
+  displayName?: string;
   username: string;
   email?: string;
   phoneNumber: string;
+  description?: string;
   role?: string;
   roles?: string[];
   permissions?: string[];
+  isAdmin?: boolean;
+  jobTitle?: string;
+  department?: string;
+  branchName?: string;
+  employeeCode?: string;
+  nationalCode?: string;
+  birthDate?: string;
+  city?: string;
+  address?: string;
+  emergencyContact?: string;
+  website?: string;
+  avatarUrl?: string;
 }

@@ -29,8 +29,12 @@ export function allCatalogPermissionKeys(): string[] {
   return ACCESS_MODULES.flatMap((module) => modulePermissionKeys(module.id));
 }
 
+export function isCatalogPermissionKey(value: string): boolean {
+  return ACCESS_MODULES.some((module) => modulePermissionKeys(module.id).includes(value));
+}
+
 export const permissionSchema = z.string().refine(
-  (value) => ACCESS_MODULES.some((module) => modulePermissionKeys(module.id).includes(value)),
+  isCatalogPermissionKey,
   "دسترسی انتخاب‌شده معتبر نیست",
 );
 export const requiredPermissionsSchema = z.array(permissionSchema).min(1, "حداقل یک بخش و نوع دسترسی انتخاب کنید");

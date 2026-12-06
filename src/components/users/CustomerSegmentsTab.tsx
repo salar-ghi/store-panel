@@ -12,6 +12,7 @@ import { BasketService } from "@/services/basket-service";
 import { buildCustomerStats, SEGMENTS, SEGMENT_MAP, SegmentKey, segmentToneClasses } from "@/lib/segments";
 import { formatPrice, formatPersianNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { UsersAlertError } from "./UsersAlertError";
 
 interface Props {
   onUserClick: (userId: string) => void;
@@ -21,7 +22,12 @@ export function CustomerSegmentsTab({ onUserClick }: Props) {
   const [active, setActive] = useState<SegmentKey | "all">("all");
   const [search, setSearch] = useState("");
 
-  const { data: users = [], isLoading } = useQuery({ queryKey: ["users"], queryFn: UserService.getAllUsers });
+  const {
+    data: users = [],
+    isLoading,
+    error: usersError,
+    refetch: refetchUsers,
+  } = useQuery({ queryKey: ["users"], queryFn: UserService.getAllUsers });
   const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => OrderService.list() });
   const { data: baskets = [] } = useQuery({
     queryKey: ["baskets"],
@@ -73,6 +79,16 @@ export function CustomerSegmentsTab({ onUserClick }: Props) {
       <div className="flex justify-center py-16">
         <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
       </div>
+    );
+  }
+
+  if (usersError) {
+    return (
+      <UsersAlertError
+        error={usersError}
+        fallbackTitle="خطا در دریافت لیست کاربران برای سگمنت‌بندی"
+        onRetry={() => refetchUsers()}
+      />
     );
   }
 

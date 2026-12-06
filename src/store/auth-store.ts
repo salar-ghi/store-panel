@@ -11,6 +11,8 @@ import {
   isTokenValid,
   getToken,
   parseJwtRoles,
+  parseJwtPermissions,
+  parseJwtIdentity,
 } from '@/lib/token';
 
 interface AuthState {
@@ -23,6 +25,7 @@ interface AuthState {
   signup: (userData: SignupRequest) => Promise<void>;
   logout: (opts?: { silent?: boolean; expired?: boolean }) => void;
   checkAuth: () => boolean;
+  updateUser: (patch: Partial<User>) => void;
 }
 
 /**
@@ -39,7 +42,7 @@ export function unwrapAuthPayload(raw: AuthResponse | null | undefined): AuthPay
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       token: null,
       isAuthenticated: false,
@@ -58,6 +61,27 @@ export const useAuthStore = create<AuthState>()(
             });
           }
           return false;
+        }
+        const currentToken = getToken();
+        if (currentToken && currentToken !== get().token) {
+          const jwtRoles = parseJwtRoles(currentToken);
+          const jwtPermissions = parseJwtPermissions(currentToken);
+          const jwtIdentity = parseJwtIdentity(currentToken);
+          const prevUser = get().user;
+          set({
+            token: currentToken,
+            isAuthenticated: true,
+            user: prevUser
+              ? {
+                  ...prevUser,
+                  id: prevUser.id || jwtIdentity.id || '',
+                  roles: jwtRoles.length > 0 ? jwtRoles : prevUser.roles,
+                  permissions: jwtPermissions.length > 0 ? jwtPermissions : prevUser.permissions,
+                  isAdmin:
+                    typeof prevUser.isAdmin === 'boolean' ? prevUser.isAdmin : jwtIdentity.isAdmin,
+                }
+              : prevUser,
+          });
         }
         return true;
       },
@@ -98,6 +122,8 @@ export const useAuthStore = create<AuthState>()(
           }
 
           const jwtRoles = parseJwtRoles(resolvedToken);
+          const jwtPermissions = parseJwtPermissions(resolvedToken);
+          const jwtIdentity = parseJwtIdentity(resolvedToken);
           const rawUser = payload.user;
           const roles =
             rawUser?.roles && rawUser.roles.length > 0
@@ -107,18 +133,31 @@ export const useAuthStore = create<AuthState>()(
               : rawUser?.role
               ? [rawUser.role]
               : [];
+          const permissions =
+            rawUser?.permissions && rawUser.permissions.length > 0
+              ? rawUser.permissions
+              : jwtPermissions;
 
           const normalizedUser: User = rawUser
             ? {
                 ...rawUser,
+                id: rawUser.id || jwtIdentity.id || '',
+                username: rawUser.username || jwtIdentity.username || credentials.PhoneNumber,
+                phoneNumber: rawUser.phoneNumber || jwtIdentity.phoneNumber || credentials.PhoneNumber,
+                email: rawUser.email ?? jwtIdentity.email,
+                isAdmin: typeof rawUser.isAdmin === 'boolean' ? rawUser.isAdmin : jwtIdentity.isAdmin,
                 roles,
+                permissions,
                 role: rawUser.role || roles[0] || '',
               }
             : {
-                id: '',
-                username: credentials.PhoneNumber,
-                phoneNumber: credentials.PhoneNumber,
+                id: jwtIdentity.id || '',
+                username: jwtIdentity.username || credentials.PhoneNumber,
+                phoneNumber: jwtIdentity.phoneNumber || credentials.PhoneNumber,
+                email: jwtIdentity.email,
+                isAdmin: jwtIdentity.isAdmin,
                 roles,
+                permissions,
                 role: roles[0] || '',
               };
 
@@ -172,6 +211,11 @@ export const useAuthStore = create<AuthState>()(
           );
         }
       },
+
+      updateUser: (patch) =>
+        set((state) => ({
+          user: state.user ? { ...state.user, ...patch } : null,
+        })),
     }),
     {
       name: 'auth-store',

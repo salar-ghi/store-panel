@@ -4,6 +4,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UserService } from "@/services/user-service";
 import { toast } from "@/components/ui/use-toast";
+import { parseApiError } from "@/lib/notify-error";
 import { requiredPermissionsSchema } from "@/lib/access";
 import { AccessSelector } from "@/components/users/AccessSelector";
 import {
@@ -55,10 +56,10 @@ export function RoleForm({ onRoleAdded }: RoleFormProps) {
       form.reset();
       onRoleAdded();
     } catch (error: unknown) {
-      const errObj = error as { response?: { data?: { message?: string } } };
+      const parsed = parseApiError(error, "خطا در ایجاد نقش");
       toast({
         title: "خطا",
-        description: errObj.response?.data?.message || "خطا در ایجاد نقش",
+        description: parsed.userMessage,
         variant: "destructive",
       });
     } finally {

@@ -16,15 +16,18 @@ import { Loader2, Shield, PlusCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { RoleGrantsForm } from "@/components/users/RoleGrantsForm";
+import { UsersAlertError } from "@/components/users/UsersAlertError";
 import { permissionLabel } from "@/lib/access";
 
 export default function RoleGrants() {
+  const [sheetOpen, setSheetOpen] = useState(false);
   const { data: roles, isLoading, error, refetch } = useQuery({
     queryKey: ['roles'],
     queryFn: UserService.getAllRoles,
   });
 
   const handleRoleAdded = () => {
+    setSheetOpen(false);
     refetch();
   };
 
@@ -36,7 +39,7 @@ export default function RoleGrants() {
           <p className="text-muted-foreground">ایجاد و مدیریت دسترسی‌های نقش‌ها</p>
         </div>
 
-        <Sheet>
+        <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
           <SheetTrigger asChild>
             <Button>
               <PlusCircle className="ml-2 h-4 w-4" />
@@ -64,9 +67,11 @@ export default function RoleGrants() {
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
             </div>
           ) : error ? (
-            <div className="text-destructive text-center py-8">
-              خطا در بارگذاری نقش‌ها
-            </div>
+            <UsersAlertError
+              error={error}
+              fallbackTitle="خطا در بارگذاری نقش‌ها"
+              onRetry={() => refetch()}
+            />
           ) : (
             <Table>
               <TableHeader>

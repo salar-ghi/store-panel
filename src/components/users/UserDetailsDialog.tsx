@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
+import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { UserService } from "@/services/user-service";
@@ -12,7 +12,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Form } from "@/components/ui/form";
+import { Form, FormField, FormItem, FormMessage } from "@/components/ui/form";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -20,6 +20,16 @@ import { Card } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Loader2, Pencil, X, Save, User as UserIcon, Mail, Phone, Shield, IdCard, AtSign, ShieldCheck } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
+import { parseApiError } from "@/lib/notify-error";
+import {
+  adminPermissionPayload,
+  isCatalogPermissionKey,
+  permissionLabel,
+  permissionSchema,
+  requiredPermissionsSchema,
+} from "@/lib/access";
+import { AccessSelector } from "./AccessSelector";
+import { UsersAlertError } from "./UsersAlertError";
 import { BasicInfoSection } from "./form-sections/BasicInfoSection";
 import { DescriptionSection } from "./form-sections/DescriptionSection";
 import { AdminToggleSection } from "./form-sections/AdminToggleSection";
@@ -36,15 +46,29 @@ interface UserDetailsDialogProps {
   defaultTab?: "profile" | "activity" | "goals";
 }
 
-const editSchema = z.object({
-  firstName: z.string().min(2, "نام باید حداقل ۲ کاراکتر باشد"),
-  lastName: z.string().min(2, "نام خانوادگی باید حداقل ۲ کاراکتر باشد"),
-  email: z.string().email("ایمیل معتبر وارد کنید").optional().or(z.literal("")),
-  phoneNumber: z.string().min(10, "شماره تلفن معتبر وارد کنید"),
-  description: z.string().optional(),
-  roleIds: z.array(z.string()).min(1, "حداقل یک نقش انتخاب کنید"),
-  isAdmin: z.boolean().default(false),
-});
+const editSchema = z
+  .object({
+    firstName: z.string().min(2, "نام باید حداقل ۲ کاراکتر باشد"),
+    lastName: z.string().min(2, "نام خانوادگی باید حداقل ۲ کاراکتر باشد"),
+    email: z.string().email("ایمیل معتبر وارد کنید").optional().or(z.literal("")),
+    phoneNumber: z.string().min(10, "شماره تلفن معتبر وارد کنید"),
+    description: z.string().optional(),
+    roleIds: z.array(z.string()).min(1, "حداقل یک نقش انتخاب کنید"),
+    isAdmin: z.boolean().default(false),
+    permissions: z.array(permissionSchema).default([]),
+  })
+  .superRefine((values, ctx) => {
+    if (values.isAdmin) {
+      const check = requiredPermissionsSchema.safeParse(values.permissions);
+      if (!check.success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["permissions"],
+          message: "برای مدیر حداقل یک بخش و نوع دسترسی را به‌صورت صریح انتخاب کنید",
+        });
+      }
+    }
+  });
 
 type EditValues = z.infer<typeof editSchema>;
 
@@ -53,13 +77,17 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
   const [isEditing, setIsEditing] = useState(false);
   const [activeTab, setActiveTab] = useState<"profile" | "activity" | "goals">(defaultTab);
 
-  const { data: user, isLoading, error } = useQuery({
+  const { data: user, isLoading, error, refetch } = useQuery({
     queryKey: ['user', userId],
     queryFn: () => UserService.getUserById(userId),
     enabled: open,
   });
 
-  const { data: roles = [] } = useQuery({
+  const {
+    data: roles = [],
+    error: rolesError,
+    refetch: refetchRoles,
+  } = useQuery({
     queryKey: ['roles'],
     queryFn: UserService.getAllRoles,
     enabled: open && isEditing,
@@ -75,13 +103,16 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
       description: "",
       roleIds: [],
       isAdmin: false,
+      permissions: [],
     },
   });
+
+  const isAdmin = useWatch({ control: form.control, name: "isAdmin" });
 
   useEffect(() => {
     if (user && isEditing) {
       const matchedRoleIds = (roles || [])
-        .filter((r) => user.roles?.includes(r.name))
+        .filter((r) => user.roles?.some((ur) => ur.toLowerCase() === r.name.toLowerCase()))
         .map((r) => String(r.id));
       form.reset({
         firstName: user.firstName || "",
@@ -91,6 +122,7 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
         description: user.description || "",
         roleIds: matchedRoleIds,
         isAdmin: !!user.isAdmin,
+        permissions: (user.permissions ?? []).filter(isCatalogPermissionKey),
       });
     }
   }, [user, isEditing, roles, form]);
@@ -105,6 +137,7 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
         description: values.description,
         roleIds: values.roleIds,
         isAdmin: values.isAdmin,
+        permissions: adminPermissionPayload(values.isAdmin, values.permissions),
       }),
     onSuccess: () => {
       toast({ title: "موفقیت", description: "اطلاعات کاربر بروزرسانی شد" });
@@ -113,12 +146,10 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
       setIsEditing(false);
     },
     onError: (err: unknown) => {
-      const msg =
-        (err as { response?: { data?: { message?: string } } })?.response?.data?.message ||
-        "بروزرسانی کاربر با خطا مواجه شد";
+      const parsed = parseApiError(err, "بروزرسانی کاربر با خطا مواجه شد");
       toast({
         title: "خطا",
-        description: msg,
+        description: parsed.userMessage,
         variant: "destructive",
       });
     },
@@ -143,8 +174,12 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
             <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
           </div>
         ) : error ? (
-          <div className="text-destructive text-center py-12 px-6">
-            بارگذاری اطلاعات کاربر با خطا مواجه شد
+          <div className="p-6">
+            <UsersAlertError
+              error={error}
+              fallbackTitle="بارگذاری اطلاعات کاربر با خطا مواجه شد"
+              onRetry={() => refetch()}
+            />
           </div>
         ) : user ? (
           <>
@@ -240,6 +275,19 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
                       </Card>
                     )}
 
+                    {user.permissions && user.permissions.length > 0 && (
+                      <Card className="p-4 bg-muted/20">
+                        <p className="text-xs font-medium text-muted-foreground mb-2">مجوزهای مستقیم ثبت‌شده</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {user.permissions.map((perm, idx) => (
+                            <Badge key={`${perm}-${idx}`} variant="outline" className="text-[11px]">
+                              {permissionLabel(perm)}
+                            </Badge>
+                          ))}
+                        </div>
+                      </Card>
+                    )}
+
                     <Separator />
 
                     <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -287,7 +335,30 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
                     <DescriptionSection form={form} />
                     <Separator />
                     <AdminToggleSection form={form} />
-                    <RolesSection form={form} roles={roles} />
+                    {isAdmin && (
+                      <FormField
+                        control={form.control}
+                        name="permissions"
+                        render={({ field }) => (
+                          <FormItem>
+                            <AccessSelector
+                              value={Array.isArray(field.value) ? field.value : []}
+                              onChange={field.onChange}
+                            />
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    )}
+                    {rolesError ? (
+                      <UsersAlertError
+                        error={rolesError}
+                        fallbackTitle="خطا در بارگذاری نقش‌ها"
+                        onRetry={() => refetchRoles()}
+                      />
+                    ) : (
+                      <RolesSection form={form} roles={roles} />
+                    )}
 
                     <DialogFooter className="gap-2 sm:gap-2 pt-2">
                       <Button

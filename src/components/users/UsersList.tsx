@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Search, ArrowUpDown } from "lucide-react";
 import { DataTablePagination } from "@/components/ui/data-table-pagination";
+import { UsersAlertError } from "./UsersAlertError";
 
 interface UsersListProps {
   onUserClick: (userId: string) => void;
@@ -36,7 +37,7 @@ export function UsersList({ onUserClick }: UsersListProps) {
     return () => clearTimeout(timer);
   }, [search]);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['users', 'paged', pageIndex, pageSize, debouncedSearch, sortBy],
     queryFn: () => UserService.getPagedUsers({
       pageIndex,
@@ -107,8 +108,12 @@ export function UsersList({ onUserClick }: UsersListProps) {
               ))
             ) : error ? (
               <TableRow>
-                <TableCell colSpan={5} className="text-destructive text-center py-8">
-                  خطا در بارگذاری کاربران
+                <TableCell colSpan={5} className="p-4">
+                  <UsersAlertError
+                    error={error}
+                    fallbackTitle="خطا در بارگذاری کاربران"
+                    onRetry={() => refetch()}
+                  />
                 </TableCell>
               </TableRow>
             ) : users.length > 0 ? (

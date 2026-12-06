@@ -65,6 +65,77 @@ export function parseJwtRoles(token: string): string[] {
   return [];
 }
 
+/**
+ * Extracts granular permission strings from JWT claims if issued by the backend.
+ */
+export function parseJwtPermissions(token: string): string[] {
+  const parsed = parseJwtPayload(token);
+  if (!parsed) return [];
+  const raw =
+    parsed.permissions ??
+    parsed.permission ??
+    parsed.perms ??
+    parsed.perm;
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.filter((p): p is string => typeof p === 'string' && p.trim().length > 0).map((p) => p.trim()))];
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return [...new Set(raw.split(/[\s,]+/).map((p) => p.trim()).filter(Boolean))];
+  }
+  return [];
+}
+
+export interface JwtIdentityClaims {
+  id?: string;
+  username?: string;
+  email?: string;
+  phoneNumber?: string;
+  isAdmin?: boolean;
+}
+
+/**
+ * Extracts standard ASP.NET Core / OIDC user identity claims from a JWT payload.
+ */
+export function parseJwtIdentity(token: string): JwtIdentityClaims {
+  const parsed = parseJwtPayload(token);
+  if (!parsed) return {};
+  const str = (val: unknown): string | undefined =>
+    typeof val === 'string' && val.trim() ? val.trim() : undefined;
+
+  const id =
+    str(parsed.sub) ??
+    str(parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier']) ??
+    str(parsed.nameid) ??
+    str(parsed.uid);
+
+  const username =
+    str(parsed.username) ??
+    str(parsed.unique_name) ??
+    str(parsed.preferred_username) ??
+    str(parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name']) ??
+    str(parsed.name);
+
+  const email =
+    str(parsed.email) ??
+    str(parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress']);
+
+  const phoneNumber =
+    str(parsed.phoneNumber) ??
+    str(parsed.phone_number) ??
+    str(parsed.mobile) ??
+    str(parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/mobilephone']);
+
+  const rawIsAdmin = parsed.isAdmin ?? parsed.is_admin;
+  const isAdmin =
+    typeof rawIsAdmin === 'boolean'
+      ? rawIsAdmin
+      : typeof rawIsAdmin === 'string'
+      ? rawIsAdmin.toLowerCase() === 'true'
+      : undefined;
+
+  return { id, username, email, phoneNumber, isAdmin };
+}
+
 function getStorage(): Storage | null {
   if (typeof window !== 'undefined' && window.localStorage) {
     return window.localStorage;

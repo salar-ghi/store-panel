@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { UserPlus, Shield } from "lucide-react";
@@ -11,6 +12,9 @@ interface UsersHeaderProps {
 }
 
 export function UsersHeader({ onUserAdded, onRoleAdded }: UsersHeaderProps) {
+  const [roleSheetOpen, setRoleSheetOpen] = useState(false);
+  const [userSheetOpen, setUserSheetOpen] = useState(false);
+
   return (
     <div className="flex items-center justify-between">
       <div>
@@ -18,7 +22,7 @@ export function UsersHeader({ onUserAdded, onRoleAdded }: UsersHeaderProps) {
         <p className="text-muted-foreground">ایجاد و مدیریت کاربران و نقش‌های آنها</p>
       </div>
       <div className="flex gap-2">
-        <Sheet>
+        <Sheet open={roleSheetOpen} onOpenChange={setRoleSheetOpen}>
           <SheetTrigger asChild>
             <Button variant="outline">
               <Shield className="ml-2 h-4 w-4" />
@@ -29,11 +33,16 @@ export function UsersHeader({ onUserAdded, onRoleAdded }: UsersHeaderProps) {
             <SheetHeader>
               <SheetTitle className="text-center mt-2">ایجاد نقش جدید</SheetTitle>
             </SheetHeader>
-            <RoleForm onRoleAdded={onRoleAdded} />
+            <RoleForm
+              onRoleAdded={() => {
+                setRoleSheetOpen(false);
+                onRoleAdded();
+              }}
+            />
           </SheetContent>
         </Sheet>
 
-        <Sheet>
+        <Sheet open={userSheetOpen} onOpenChange={setUserSheetOpen}>
           <SheetTrigger asChild>
             <Button>
               <UserPlus className="ml-2 h-4 w-4" />
@@ -45,7 +54,12 @@ export function UsersHeader({ onUserAdded, onRoleAdded }: UsersHeaderProps) {
               <SheetTitle className="text-center mt-2">ایجاد کاربر جدید</SheetTitle>
             </SheetHeader>
             <ScrollArea className="h-[calc(100vh-80px)] px-6 pb-6">
-              <UserForm onUserAdded={onUserAdded} />
+              <UserForm
+                onUserAdded={() => {
+                  setUserSheetOpen(false);
+                  onUserAdded();
+                }}
+              />
             </ScrollArea>
           </SheetContent>
         </Sheet>
