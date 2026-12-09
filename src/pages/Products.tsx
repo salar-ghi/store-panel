@@ -1,20 +1,43 @@
 import { useState } from "react";
 import { CreateProductDialog } from "@/components/products/CreateProductDialog";
+import { SmartProductImportDialog } from "@/components/products/SmartProductImportDialog";
 import { ProductList } from "@/components/products/ProductList";
 import { ViewProductDialog } from "@/components/products/ViewProductDialog";
 import { Product } from "@/types/product";
+import { ProvisionedProductImportResult } from "@/types/product-import";
 import { Button } from "@/components/ui/button";
-import { Package, Plus } from "lucide-react";
+import { Package, Plus, Wand2 } from "lucide-react";
 
 export default function Products() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [isSmartImportOpen, setIsSmartImportOpen] = useState(false);
   const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
+  const [importedDraft, setImportedDraft] = useState<ProvisionedProductImportResult | null>(null);
+  const [importSessionKey, setImportSessionKey] = useState(0);
 
   function handleViewProduct(product: Product) {
     setSelectedProduct(product);
     setIsViewDialogOpen(true);
+  }
+
+  function handleOpenManualCreate() {
+    setImportedDraft(null);
+    setImportSessionKey((k) => k + 1);
+    setIsCreateDialogOpen(true);
+  }
+
+  function handleImportReady(result: ProvisionedProductImportResult) {
+    setImportedDraft(result);
+    setImportSessionKey((k) => k + 1);
+    setIsSmartImportOpen(false);
+    setIsCreateDialogOpen(true);
+  }
+
+  function handleRequestSmartImportFromForm() {
+    setIsCreateDialogOpen(false);
+    setIsSmartImportOpen(true);
   }
 
   return (
@@ -31,13 +54,23 @@ export default function Products() {
             </p>
           </div>
         </div>
-        <Button onClick={() => setIsCreateDialogOpen(true)} className="gap-2 shadow-sm">
-          <Plus className="h-4 w-4" />
-          افزودن محصول جدید
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="outline"
+            onClick={() => setIsSmartImportOpen(true)}
+            className="gap-2 border-primary/40 bg-background/80 text-primary hover:bg-primary/10 shadow-sm"
+          >
+            <Wand2 className="h-4 w-4" />
+            ثبت هوشمند با لینک
+          </Button>
+          <Button onClick={handleOpenManualCreate} className="gap-2 shadow-sm">
+            <Plus className="h-4 w-4" />
+            افزودن محصول جدید
+          </Button>
+        </div>
       </div>
 
-      <ProductList 
+      <ProductList
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         onViewProduct={handleViewProduct}
@@ -51,9 +84,18 @@ export default function Products() {
         />
       )}
 
-      <CreateProductDialog 
+      <SmartProductImportDialog
+        open={isSmartImportOpen}
+        onOpenChange={setIsSmartImportOpen}
+        onImportReady={handleImportReady}
+      />
+
+      <CreateProductDialog
         open={isCreateDialogOpen}
         onOpenChange={setIsCreateDialogOpen}
+        importedDraft={importedDraft}
+        importSessionKey={importSessionKey}
+        onRequestSmartImport={handleRequestSmartImportFromForm}
       />
     </div>
   );

@@ -3,7 +3,7 @@ import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { Plus, X, Package, Trash2, ChevronRight, ChevronLeft, Check, AlertCircle } from "lucide-react";
+import { Plus, X, Package, Trash2, ChevronRight, ChevronLeft, Check, AlertCircle, Wand2, Sparkles, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PersianDatePicker } from "@/components/ui/persian-datepicker";
@@ -50,6 +50,7 @@ import {
   SalesMode,
   ProductContentBlock,
 } from "@/types/product";
+import { ProductImportMetadata } from "@/types/product-import";
 import { StorageService } from "@/services/storage-service";
 import { Warehouse, Scale } from "lucide-react";
 import { StorageLocationPicker } from "./StorageLocationPicker";
@@ -189,9 +190,17 @@ interface ProductFormProps {
   onSubmit: (data: CreateProductRequest) => void;
   initialData?: Partial<CreateProductRequest>;
   isEditMode?: boolean;
+  importMetadata?: ProductImportMetadata | null;
+  onOpenSmartImport?: () => void;
 }
 
-export function ProductForm({ onSubmit, initialData, isEditMode = false }: ProductFormProps) {
+export function ProductForm({
+  onSubmit,
+  initialData,
+  isEditMode = false,
+  importMetadata,
+  onOpenSmartImport,
+}: ProductFormProps) {
   const [productImages, setProductImages] = useState<string[]>(initialData?.images || []);
   const [coverImage, setCoverImage] = useState<string>(
     initialData?.coverImage || initialData?.images?.[0] || ""
@@ -403,6 +412,13 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
   };
 
   const watchedPrices = form.watch("prices");
+  const watchedStockSpaceId = Number(form.watch("stock.spaceId") || 0);
+  const watchedStockShelfId = Number(form.watch("stock.shelfId") || 0);
+  const watchedSupplierId = Number(form.watch("supplierId") || 0);
+  const firstBatchCost = Number(watchedPrices?.[0]?.costPrice || 0);
+  const firstBatchQty = Number(watchedPrices?.[0]?.quantity || 0);
+  const needsPricingOperatorReview = firstBatchCost <= 0 || firstBatchQty <= 0;
+  const needsWarehouseOperatorReview = watchedStockSpaceId <= 0 || watchedStockShelfId <= 0;
   const getTotalStock = () => {
     return (watchedPrices || []).reduce(
       (sum, p) => sum + (Number(p?.quantity) || 0) - (Number(p?.soldQuantity) || 0),
@@ -544,6 +560,129 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
         className="space-y-6"
         dir="rtl"
       >
+        {/* Smart URL Import Callout / 7-Tab Import Readiness Banner */}
+        {!isEditMode && !importMetadata && onOpenSmartImport && (
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-4 py-3">
+            <div className="flex items-center gap-2.5 text-xs">
+              <div className="h-8 w-8 rounded-lg bg-primary/15 text-primary flex items-center justify-center shrink-0">
+                <Wand2 className="h-4 w-4" />
+              </div>
+              <div>
+                <p className="font-semibold text-foreground">
+                  ثبت سریع محصول از لینک دیجی‌کالا و سایر پلتفرم‌ها
+                </p>
+                <p className="text-muted-foreground mt-0.5">
+                  استخراج خودکار مشخصات، تصاویر، تنوع‌ها، دسته‌بندی، برند و کلید ویژگی‌ها بدون تایپ دستی
+                </p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onOpenSmartImport}
+              className="gap-1.5 border-primary/40 text-primary hover:bg-primary/10 shrink-0"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              تکمیل خودکار از لینک
+            </Button>
+          </div>
+        )}
+
+        {importMetadata && (
+          <div className="rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2.5 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Sparkles className="h-4 w-4 text-primary shrink-0" />
+                <span className="font-semibold text-foreground">
+                  پیش‌نویس هوشمند از {importMetadata.platformLabel}
+                </span>
+                {importMetadata.createdCategories.length > 0 && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    + دسته‌بندی: {importMetadata.createdCategories.join(" › ")}
+                  </Badge>
+                )}
+                {importMetadata.createdBrand && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    + برند: {importMetadata.createdBrand}
+                  </Badge>
+                )}
+                {importMetadata.createdSupplier && (
+                  <Badge variant="secondary" className="text-[10px]">
+                    + تأمین‌کننده: {importMetadata.createdSupplier}
+                  </Badge>
+                )}
+                {importMetadata.syncedAttributesCount > 0 && (
+                  <Badge variant="outline" className="text-[10px]">
+                    {formatPersianNumber(importMetadata.syncedAttributesCount)} ویژگی همگام‌شده
+                  </Badge>
+                )}
+              </div>
+              {onOpenSmartImport && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onOpenSmartImport}
+                  className="h-7 px-2 text-[11px] text-primary"
+                >
+                  واکشی لینک دیگر
+                </Button>
+              )}
+            </div>
+
+            {/* Actionable checklist for operator-required tabs */}
+            {(needsPricingOperatorReview ||
+              needsWarehouseOperatorReview ||
+              !watchedSupplierId ||
+              missingAttributes.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-primary/15">
+                <span className="text-muted-foreground font-medium">نیازمند بررسی ادمین/پشتیبان:</span>
+                {!watchedSupplierId && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("basic")}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/25"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    انتخاب تأمین‌کننده (تب ۱)
+                  </button>
+                )}
+                {needsPricingOperatorReview && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("pricing")}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/25"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    تعداد وارده و قیمت خرید (تب ۳)
+                  </button>
+                )}
+                {needsWarehouseOperatorReview && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("inventory")}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/25"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    انتخاب فضا و قفسه انبار (تب ۴)
+                  </button>
+                )}
+                {missingAttributes.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("attributes")}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 px-2.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/25"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {formatPersianNumber(missingAttributes.length)} ویژگی الزامی دسته‌بندی (تب ۷)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Enterprise stepper */}
         <div className="sticky top-0 z-10 -mx-6 px-6 pt-1 pb-2 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
         <div className="rounded-lg border bg-card">
@@ -659,7 +798,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>وضعیت فعالیت</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="انتخاب وضعیت" />
@@ -687,7 +826,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>وضعیت موجودی</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="انتخاب وضعیت" />
@@ -993,7 +1132,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                           render={({ field }) => (
                             <FormItem>
                               <FormLabel>سطح قیمت‌گذاری</FormLabel>
-                              <Select onValueChange={field.onChange} defaultValue={field.value}>
+                              <Select onValueChange={field.onChange} value={field.value}>
                                 <FormControl>
                                   <SelectTrigger>
                                     <SelectValue placeholder="انتخاب" />
@@ -1114,7 +1253,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>واحد شمارش</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="انتخاب واحد" />
@@ -1326,7 +1465,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>واحد ابعاد (طول، عرض، ارتفاع)</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="انتخاب واحد" />
@@ -1351,7 +1490,7 @@ export function ProductForm({ onSubmit, initialData, isEditMode = false }: Produ
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>واحد وزن</FormLabel>
-                        <Select onValueChange={field.onChange} defaultValue={field.value}>
+                        <Select onValueChange={field.onChange} value={field.value}>
                           <FormControl>
                             <SelectTrigger>
                               <SelectValue placeholder="انتخاب واحد" />

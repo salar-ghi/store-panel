@@ -8,6 +8,23 @@ export default defineConfig(({ mode }) => ({
   server: {
     host: "::",
     port: 8080,
+    proxy: {
+      "/__dev-scraper/digikala-api": {
+        target: "https://api.digikala.com",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/__dev-scraper\/digikala-api/, ""),
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Referer: "https://www.digikala.com/",
+        },
+      },
+      "/__dev-scraper/digikala-cdn": {
+        target: "https://dkstatics-public.digikala.com",
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/__dev-scraper\/digikala-cdn/, ""),
+      },
+    },
   },
   plugins: [
     react(),

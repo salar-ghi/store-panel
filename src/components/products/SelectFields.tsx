@@ -26,10 +26,14 @@ interface SelectFieldsProps {
 }
 
 export function SelectFields({ control }: SelectFieldsProps) {
-  // Watch the categoryId field to filter brands
+  // Watch the categoryId and brandId fields to filter brands without hiding an active selection
   const selectedCategoryId = useWatch({
     control,
     name: "categoryId",
+  });
+  const selectedBrandId = useWatch({
+    control,
+    name: "brandId",
   });
 
   const { data: categories = [] } = useQuery({
@@ -54,6 +58,9 @@ export function SelectFields({ control }: SelectFieldsProps) {
     }
     
     return allBrands.filter(brand => {
+      if (selectedBrandId != null && Number(brand.id) === Number(selectedBrandId)) {
+        return true;
+      }
       // If brand has no categoryIds, show it for all categories
       if (!brand.categoryIds || brand.categoryIds.length === 0) {
         return true;
@@ -61,7 +68,7 @@ export function SelectFields({ control }: SelectFieldsProps) {
       // Check if brand belongs to the selected category
       return brand.categoryIds.includes(Number(selectedCategoryId));
     });
-  }, [allBrands, selectedCategoryId]);
+  }, [allBrands, selectedCategoryId, selectedBrandId]);
 
   return (
     <div className="grid grid-cols-3 gap-4">
@@ -90,7 +97,10 @@ export function SelectFields({ control }: SelectFieldsProps) {
         render={({ field }) => (
           <FormItem>
             <FormLabel>برند</FormLabel>
-            <Select onValueChange={(value) => field.onChange(Number(value))} defaultValue={field.value?.toString()}>
+            <Select
+              onValueChange={(value) => field.onChange(Number(value))}
+              value={field.value != null ? field.value.toString() : undefined}
+            >
               <FormControl>
                 <SelectTrigger>
                   <SelectValue placeholder="انتخاب برند" />
@@ -123,7 +133,10 @@ export function SelectFields({ control }: SelectFieldsProps) {
         render={({ field }) => (
           <FormItem>
             <FormLabel>تامین‌کننده</FormLabel>
-            <Select onValueChange={(value) => field.onChange(Number(value))} defaultValue={field.value?.toString()}>
+            <Select
+              onValueChange={(value) => field.onChange(Number(value))}
+              value={field.value != null ? field.value.toString() : undefined}
+            >
               <FormControl>
                 <SelectTrigger>
                   <SelectValue placeholder="انتخاب تامین‌کننده" />

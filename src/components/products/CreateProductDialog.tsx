@@ -1,6 +1,5 @@
-
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Plus, Wand2 } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { Button } from "@/components/ui/button";
 import { ProductForm } from "./ProductForm";
@@ -11,16 +10,25 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { CreateProductRequest } from "@/types/product";
+import { ProvisionedProductImportResult } from "@/types/product-import";
 
 interface CreateProductDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  importedDraft?: ProvisionedProductImportResult | null;
+  importSessionKey?: number;
+  onRequestSmartImport?: () => void;
 }
 
-export function CreateProductDialog({ open, onOpenChange }: CreateProductDialogProps) {
+export function CreateProductDialog({
+  open,
+  onOpenChange,
+  importedDraft,
+  importSessionKey = 0,
+  onRequestSmartImport,
+}: CreateProductDialogProps) {
   const queryClient = useQueryClient();
 
   const handleSubmit = async (data: CreateProductRequest) => {
@@ -33,36 +41,62 @@ export function CreateProductDialog({ open, onOpenChange }: CreateProductDialogP
         variant: "default",
       });
       onOpenChange(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
+      const apiMsg = (error as { response?: { data?: { message?: string } } })?.response?.data?.message;
       toast({
         title: "خطا",
-        description: error.response?.data?.message || "خطا در ایجاد محصول",
+        description: apiMsg || "خطا در ایجاد محصول",
         variant: "destructive",
       });
     }
   };
 
+  const formKey = importedDraft
+    ? `import-${importSessionKey}-${importedDraft.metadata.sourceUrl}`
+    : `manual-${importSessionKey}`;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         dir="rtl"
-        className="sm:max-w-[900px] max-h-[92vh] overflow-hidden p-0 gap-0 bg-background"
+        className="sm:max-w-[920px] max-h-[92vh] overflow-hidden p-0 gap-0 bg-background"
       >
         <DialogHeader className="px-6 py-4 border-b bg-card">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-md bg-primary/10 text-primary flex items-center justify-center">
-              <Plus className="h-4 w-4" />
+          <div className="flex items-center justify-between gap-3 pl-6">
+            <div className="flex items-center gap-3">
+              <div className="h-9 w-9 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
+                <Plus className="h-4 w-4" />
+              </div>
+              <div className="text-right">
+                <DialogTitle className="text-base font-semibold">ایجاد محصول جدید</DialogTitle>
+                <DialogDescription className="text-xs text-muted-foreground mt-0.5">
+                  مراحل را به ترتیب تکمیل کنید یا با لینک محصول، تمام ۷ مرحله را هوشمند پر کنید.
+                </DialogDescription>
+              </div>
             </div>
-            <div className="text-right">
-              <DialogTitle className="text-base font-semibold">ایجاد محصول جدید</DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground mt-0.5">
-                مراحل را به ترتیب تکمیل کنید تا محصول در فروشگاه ثبت شود.
-              </DialogDescription>
-            </div>
+
+            {onRequestSmartImport && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRequestSmartImport}
+                className="hidden sm:inline-flex gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                تکمیل خودکار از لینک
+              </Button>
+            )}
           </div>
         </DialogHeader>
         <div className="overflow-y-auto max-h-[calc(92vh-72px)] px-6 py-5">
-          <ProductForm onSubmit={handleSubmit} />
+          <ProductForm
+            key={formKey}
+            onSubmit={handleSubmit}
+            initialData={importedDraft?.initialData}
+            importMetadata={importedDraft?.metadata}
+            onOpenSmartImport={onRequestSmartImport}
+          />
         </div>
       </DialogContent>
     </Dialog>
