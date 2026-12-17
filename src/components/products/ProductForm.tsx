@@ -680,6 +680,27 @@ export function ProductForm({
                 )}
               </div>
             )}
+
+            {(importMetadata.fallbackExternalImagesCount > 0 || importMetadata.warnings.length > 0) && (
+              <div className="space-y-1 pt-1.5 border-t border-amber-500/25">
+                {importMetadata.fallbackExternalImagesCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("basic")}
+                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 px-2.5 py-0.5 text-[11px] font-medium hover:bg-amber-500/25"
+                  >
+                    <AlertTriangle className="h-3 w-3" />
+                    {formatPersianNumber(importMetadata.fallbackExternalImagesCount)} تصویر با لینک خارجی ثبت شده (در تب ۱ یا ۲ بازبینی کنید)
+                  </button>
+                )}
+                {importMetadata.warnings.map((w, idx) => (
+                  <div key={idx} className="flex items-start gap-1.5 text-[11px] text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'bun:test';
+import apiClient from '@/lib/api-client';
 import {
   buildProductAttributeValueForSpec,
   extractDimensionsAndWeight,
@@ -10,7 +11,10 @@ import {
   parseExternalProductUrl,
   parseGenericHtmlOrJsonLd,
 } from '@/lib/product-import-parser';
-import { ProductImportService } from '@/services/product-import-service';
+import {
+  ImportNetworkFallbackError,
+  ProductImportService,
+} from '@/services/product-import-service';
 import { CategoryService } from '@/services/category-service';
 import { BrandService } from '@/services/brand-service';
 import { SupplierService } from '@/services/supplier-service';
@@ -427,5 +431,559 @@ describe('Smart Product URL Import — Parser, Normalizer & Provisioning', () =>
       },
     );
     expect(eavSelect.attributeOptionId).toBe(11);
+  });
+
+  it('extracts dkp-20672612 with variant_id=83017022: selects exact variant price, color, warranty, SKU, and IRR->IRT currency', () => {
+    const url20672612 =
+      'https://www.digikala.com/product/dkp-20672612/%D8%B3%D8%A7%D8%B9%D8%AA-%D9%87%D9%88%D8%B4%D9%85%D9%86%D8%AF/?variant_id=83017022';
+    const source = parseExternalProductUrl(url20672612);
+    expect(source.externalProductId).toBe('20672612');
+    expect(source.externalVariantId).toBe('83017022');
+
+    const payload = parseDigikalaV2Payload(
+      {
+        status: 200,
+        data: {
+          product: {
+            id: 20672612,
+            title_fa: 'ساعت هوشمند سامسونگ مدل Galaxy Watch Ultra',
+            title_en: 'Samsung Galaxy Watch Ultra',
+            status: 'marketable',
+            brand: {
+              id: 18,
+              code: 'samsung',
+              title_fa: 'سامسونگ',
+              title_en: 'Samsung',
+              logo: {
+                url: ['https://dkstatics-public.digikala.com/digikala-brands/samsung.png?x-oss-process=image/resize,w_200'],
+              },
+            },
+            images: {
+              main: { url: ['https://dkstatics-public.digikala.com/digikala-products/watch-main.jpg?x=1'] },
+              list: [],
+            },
+            default_variant: {
+              id: 83017001,
+              sku: 'DKPC-83017001',
+              status: 'marketable',
+              color: { id: 1, title: 'نقره‌ای تیتانیوم', hex_code: '#c0c0c0' },
+              warranty: { title_fa: 'گارانتی ۱۲ ماهه داریا' },
+              seller: { title: 'دیجی‌کالا' },
+              price: { selling_price: 295_000_000, rrp_price: 310_000_000 },
+            },
+            variants: [
+              {
+                id: 83017001,
+                sku: 'DKPC-83017001',
+                status: 'marketable',
+                color: { id: 1, title: 'نقره‌ای تیتانیوم', hex_code: '#c0c0c0' },
+                warranty: { title_fa: 'گارانتی ۱۲ ماهه داریا' },
+                seller: { title: 'دیجی‌کالا' },
+                price: { selling_price: 295_000_000, rrp_price: 310_000_000 },
+              },
+              {
+                id: 83017022,
+                sku: 'DKPC-83017022',
+                status: 'marketable',
+                color: { id: 2, title: 'خاکستری تیتانیوم', hex_code: '#6b7280' },
+                warranty: { title_fa: 'گارانتی ۱۸ ماهه هما تلکام' },
+                seller: { title: 'فروشگاه رسمی پارس', is_official: true },
+                price: { selling_price: 328_500_000, rrp_price: 345_000_000 },
+              },
+            ],
+          },
+        },
+      },
+      source,
+      'backend',
+    );
+
+    expect(payload.selectedOffer?.externalVariantId).toBe('83017022');
+    expect(payload.selectedOffer?.sku).toBe('DKPC-83017022');
+    expect(payload.selectedOffer?.colorName).toBe('خاکستری تیتانیوم');
+    expect(payload.selectedOffer?.colorHex).toBe('#6b7280');
+    expect(payload.selectedOffer?.warrantyName).toBe('گارانتی ۱۸ ماهه هما تلکام');
+    expect(payload.selectedOffer?.sellingPriceIrr).toBe(328_500_000);
+    expect(payload.selectedOffer?.sellingPriceIrt).toBe(32_850_000);
+    expect(payload.selectedOffer?.rrpPriceIrt).toBe(34_500_000);
+    expect(payload.selectedOffer?.currency).toBe('IRT');
+    expect(payload.selectedOffer?.sourceCurrency).toBe('IRR');
+    expect(payload.referencePriceIrt).toBe(32_850_000);
+    expect(payload.referenceCurrency).toBe('IRT');
+    expect(payload.sellerReference?.sku).toBe('DKPC-83017022');
+    expect(payload.sellerReference?.warranty).toBe('گارانتی ۱۸ ماهه هما تلکام');
+    expect(payload.sellerReference?.colorName).toBe('خاکستری تیتانیوم');
+    expect(payload.variants[0].options.find((o) => o.name === 'خاکستری تیتانیوم')?.sku).toBe(
+      'DKPC-83017022',
+    );
+  });
+
+  it('propagates 502/503/504/500 structured diagnostics into ImportNetworkFallbackError and keeps 403 permission denied distinct', async () => {
+    const targetUrl = 'https://www.digikala.com/product/dkp-20672612/?variant_id=83017022';
+
+    // 502 upstream blocked from Digikala
+    vi.spyOn(apiClient, 'post').mockRejectedValueOnce({
+      response: {
+        status: 502,
+        data: {
+          message: 'واکشی محصول توسط دیجی‌کالا مسدود شد',
+          details: 'Cloudflare WAF returned 403 on server IP for dkp-20672612',
+          attemptedStrategies: ['digikala_api_v2', 'digikala_html_next_data'],
+        },
+      },
+    });
+
+    let caught502: unknown;
+    try {
+      await ProductImportService.crawlFromUrl(targetUrl);
+    } catch (e) {
+      caught502 = e;
+    }
+
+    expect(caught502).toBeInstanceOf(ImportNetworkFallbackError);
+    const err502 = caught502 as ImportNetworkFallbackError;
+    expect(err502.statusCode).toBe(502);
+    expect(err502.kind).toBe('upstream_blocked');
+    expect(err502.directApiUrl).toBe('https://api.digikala.com/v2/product/20672612/');
+    expect(err502.backendMessage).toBe('واکشی محصول توسط دیجی‌کالا مسدود شد');
+    expect(err502.backendDetails).toContain('Cloudflare WAF returned 403');
+    expect(err502.attemptedStrategies).toEqual(['digikala_api_v2', 'digikala_html_next_data']);
+    expect(err502.message).toContain('واکشی محصول توسط دیجی‌کالا مسدود شد');
+    expect(err502.message).toContain('Cloudflare WAF returned 403');
+    expect(err502.message).toContain('digikala_api_v2');
+    expect(err502.message).not.toContain('هنوز فعال نیست');
+
+    // 500 internal error also propagates structured diagnostic without pretending route is unimplemented
+    vi.spyOn(apiClient, 'post').mockRejectedValueOnce({
+      response: {
+        status: 500,
+        data: {
+          message: 'Unexpected parser exception in backend',
+          details: 'NullReferenceException in DigikalaScraperService',
+          attemptedStrategies: ['digikala_api_v2'],
+        },
+      },
+    });
+
+    let caught500: unknown;
+    try {
+      await ProductImportService.crawlFromUrl(targetUrl);
+    } catch (e) {
+      caught500 = e;
+    }
+    expect(caught500).toBeInstanceOf(ImportNetworkFallbackError);
+    const err500 = caught500 as ImportNetworkFallbackError;
+    expect(err500.statusCode).toBe(500);
+    expect(err500.kind).toBe('backend_error');
+    expect(err500.message).toContain('Unexpected parser exception in backend');
+
+    // 403 from our own API -> standard Error (permission denied), NOT ImportNetworkFallbackError
+    vi.spyOn(apiClient, 'post').mockRejectedValueOnce({
+      response: {
+        status: 403,
+        data: {
+          message: "Missing required permission 'catalog.products.write'",
+        },
+      },
+    });
+
+    let caught403: unknown;
+    try {
+      await ProductImportService.crawlFromUrl(targetUrl);
+    } catch (e) {
+      caught403 = e;
+    }
+    expect(caught403).toBeInstanceOf(Error);
+    expect(caught403).not.toBeInstanceOf(ImportNetworkFallbackError);
+    expect((caught403 as Error).message).toContain('catalog.products.write');
+  });
+
+  it('parses __NEXT_DATA__ JSON, __NEXT_DATA__ HTML pages, and JSON-LD fallback payloads in parseDigikalaV2Payload', () => {
+    const source = parseExternalProductUrl(
+      'https://www.digikala.com/product/dkp-20672612/?variant_id=83017022',
+    );
+
+    const nextDataPayload = {
+      props: {
+        pageProps: {
+          dehydratedState: {
+            queries: [
+              {
+                queryKey: ['recommendations'],
+                state: { data: { items: [{ id: 1, title_fa: 'پیشنهاد دیگر' }] } },
+              },
+              {
+                queryKey: ['pdp', 20672612],
+                state: {
+                  data: {
+                    data: {
+                      product: {
+                        id: 20672612,
+                        title_fa: 'گوشی موبایل شیائومی مدل Redmi Note 14',
+                        title_en: 'Xiaomi Redmi Note 14',
+                        status: 'marketable',
+                        brand: {
+                          title_fa: 'شیائومی',
+                          title_en: 'Xiaomi',
+                          logo: {
+                            url: ['https://dkstatics-public.digikala.com/digikala-brands/xiaomi.png?w=180'],
+                          },
+                        },
+                        category: { id: 11, title_fa: 'گوشی موبایل' },
+                        images: {
+                          main: {
+                            url: ['https://dkstatics-public.digikala.com/digikala-products/rn14-main.jpg?x=1'],
+                          },
+                          list: [
+                            { url: ['https://dkstatics-public.digikala.com/digikala-products/rn14-side.jpg?x=2'] },
+                          ],
+                        },
+                        variants: [
+                          {
+                            id: 83017022,
+                            sku: 'DKPC-83017022',
+                            status: 'marketable',
+                            color: { title: 'آبی یخی', hex_code: '#60a5fa' },
+                            warranty: { title_fa: 'گارانتی ۱۸ ماهه تسک میران' },
+                            price: { selling_price: 185_000_000, rrp_price: 192_000_000 },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const parsedObj = parseDigikalaV2Payload(nextDataPayload, source, 'manual-paste');
+    expect(parsedObj.titleFa).toBe('گوشی موبایل شیائومی مدل Redmi Note 14');
+    expect(parsedObj.selectedOffer?.externalVariantId).toBe('83017022');
+    expect(parsedObj.referencePriceIrt).toBe(18_500_000);
+    expect(parsedObj.brand?.logoUrl).toBe(
+      'https://dkstatics-public.digikala.com/digikala-brands/xiaomi.png',
+    );
+
+    const htmlWithNextData = `<!doctype html><html><head><title>Digikala</title></head><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(
+      nextDataPayload,
+    )}</script></body></html>`;
+    const parsedHtml = parseGenericHtmlOrJsonLd(htmlWithNextData, source, 'manual-paste');
+    expect(parsedHtml.titleFa).toBe('گوشی موبایل شیائومی مدل Redmi Note 14');
+    expect(parsedHtml.selectedOffer?.sku).toBe('DKPC-83017022');
+    expect(parsedHtml.referencePriceIrt).toBe(18_500_000);
+
+    // JSON-LD fallback passed directly to parseDigikalaV2Payload
+    const jsonLdFallback = {
+      '@context': 'https://schema.org',
+      '@type': 'Product',
+      name: 'گوشی تست JSON-LD',
+      image: ['https://dkstatics-public.digikala.com/digikala-products/ld-1.jpg?x=1'],
+      brand: { '@type': 'Brand', name: 'شیائومی' },
+      offers: {
+        '@type': 'Offer',
+        sku: '83017022',
+        price: 185_000_000,
+        priceCurrency: 'IRR',
+        availability: 'https://schema.org/InStock',
+      },
+    };
+    const parsedLd = parseDigikalaV2Payload(jsonLdFallback, source, 'backend');
+    expect(parsedLd.titleFa).toBe('گوشی تست JSON-LD');
+    expect(parsedLd.referencePriceIrt).toBe(18_500_000);
+    expect(parsedLd.images[0].url).toBe(
+      'https://dkstatics-public.digikala.com/digikala-products/ld-1.jpg',
+    );
+  });
+
+  it('extracts and deduplicates gallery, brand logo, expert review images, and full Persian descriptions with pros/cons', () => {
+    const source = parseExternalProductUrl('https://www.digikala.com/product/dkp-20672612/');
+    const payload = parseDigikalaV2Payload(
+      {
+        status: 200,
+        data: {
+          product: {
+            id: 20672612,
+            title_fa: 'لپ‌تاپ ایسوس مدل Zenbook 14',
+            status: 'marketable',
+            brand: {
+              id: 4,
+              code: 'asus',
+              title_fa: 'ایسوس',
+              title_en: 'ASUS',
+              logo: {
+                url: ['https://dkstatics-public.digikala.com/digikala-brands/asus.png?x-oss-process=image/resize,w_200'],
+              },
+            },
+            images: {
+              main: {
+                url: ['https://dkstatics-public.digikala.com/digikala-products/zb-main.jpg?x-oss-process=image/resize,w_800'],
+              },
+              list: [
+                { url: ['https://dkstatics-public2.digikala.com/digikala-products/zb-main.jpg?x=2'] },
+                { url: ['https://dkstatics-public.digikala.com/digikala-products/zb-side.jpg?w=600'] },
+                { url: ['https://dkstatics-public.digikala.com/digikala-products/zb-side.jpg?w=300'] },
+              ],
+            },
+            review: {
+              description: '<p>معرفی کوتاه لپ‌تاپ سبک و قدرتمند ایسوس.</p>',
+            },
+            expert_reviews: {
+              description:
+                '<p>در بررسی تخصصی، کیفیت صفحه‌نمایش OLED بسیار چشمگیر است.</p><img src="https://dkstatics-public.digikala.com/digikala-review/rev-oled.jpg?x-oss-process=image/resize,w_700" alt="صفحه‌نمایش OLED" />',
+              attributes: [
+                { title: 'نقاط قوت', values: ['وزن بسیار سبک', 'نمایشگر OLED باکیفیت'] },
+                { title: 'نقاط ضعف', values: ['عدم امکان ارتقای رم'] },
+              ],
+              review_sections: [
+                {
+                  title: 'طراحی و پورت‌ها',
+                  image: {
+                    url: ['https://dkstatics-public.digikala.com/digikala-review/rev-ports.jpg?w=800'],
+                  },
+                  sections: [
+                    {
+                      text: '<p>بدنه تمام فلزی با پورت تاندربولت ۴.</p><img src="https://dkstatics-public2.digikala.com/digikala-review/rev-oled.jpg?w=400" />',
+                      image: {
+                        url: ['https://dkstatics-public.digikala.com/digikala-review/rev-chassis.jpg?w=500'],
+                      },
+                    },
+                  ],
+                },
+              ],
+            },
+            default_variant: {
+              id: 83017022,
+              status: 'marketable',
+              price: { selling_price: 650_000_000 },
+            },
+          },
+        },
+      },
+      source,
+      'backend',
+    );
+
+    // Gallery images deduplicated by canonical path across subdomains & query params
+    expect(payload.images.map((i) => i.url)).toEqual([
+      'https://dkstatics-public.digikala.com/digikala-products/zb-main.jpg',
+      'https://dkstatics-public.digikala.com/digikala-products/zb-side.jpg',
+    ]);
+
+    // Brand logo stripped of query params
+    expect(payload.brand?.logoUrl).toBe(
+      'https://dkstatics-public.digikala.com/digikala-brands/asus.png',
+    );
+
+    // Review images extracted from expert_reviews.description + review_sections + subsection HTML & deduplicated
+    expect(payload.reviewImages?.map((i) => i.url)).toEqual([
+      'https://dkstatics-public.digikala.com/digikala-review/rev-oled.jpg',
+      'https://dkstatics-public.digikala.com/digikala-review/rev-ports.jpg',
+      'https://dkstatics-public.digikala.com/digikala-review/rev-chassis.jpg',
+    ]);
+
+    // Full Persian description includes review.description + expert_reviews.description + pros/cons
+    expect(payload.fullDescription).toContain('معرفی کوتاه لپ‌تاپ سبک و قدرتمند ایسوس.');
+    expect(payload.fullDescription).toContain('کیفیت صفحه‌نمایش OLED بسیار چشمگیر است.');
+    expect(payload.fullDescription).toContain('نقاط قوت:');
+    expect(payload.fullDescription).toContain('وزن بسیار سبک');
+    expect(payload.fullDescription).toContain('نقاط ضعف:');
+    expect(payload.fullDescription).toContain('عدم امکان ارتقای رم');
+
+    // ContentBlocks contain headings, paragraphs, pros/cons, and all unique review images
+    const blockTexts = payload.contentBlocks.map((b) => b.text).filter(Boolean).join('\n');
+    expect(blockTexts).toContain('معرفی کوتاه لپ‌تاپ سبک و قدرتمند ایسوس.');
+    expect(blockTexts).toContain('کیفیت صفحه‌نمایش OLED بسیار چشمگیر است.');
+    expect(blockTexts).toContain('نقاط قوت');
+    expect(blockTexts).toContain('نقاط ضعف');
+    expect(blockTexts).toContain('بدنه تمام فلزی با پورت تاندربولت ۴.');
+    expect(
+      payload.contentBlocks.filter((b) => b.type === 'image').map((b) => b.image),
+    ).toEqual([
+      'https://dkstatics-public.digikala.com/digikala-review/rev-oled.jpg',
+      'https://dkstatics-public.digikala.com/digikala-review/rev-ports.jpg',
+      'https://dkstatics-public.digikala.com/digikala-review/rev-chassis.jpg',
+    ]);
+  });
+
+  it('batch re-hosts gallery and review images via /api/media/upload-batch-from-urls with per-image fallback and hotlink warnings', async () => {
+    const img1 = 'https://dkstatics-public.digikala.com/digikala-products/p1.jpg';
+    const img2 = 'https://dkstatics-public.digikala.com/digikala-review/r1.jpg';
+    const img3 = 'https://dkstatics-public.digikala.com/digikala-review/r2.jpg';
+
+    const postSpy = vi.spyOn(apiClient, 'post').mockImplementation(async (url, body: unknown) => {
+      const rec = body as { imageUrl?: string };
+      if (url === '/api/media/upload-batch-from-urls') {
+        return {
+          data: {
+            results: [
+              { sourceUrl: img1, url: 'images/products/p1.webp', success: true },
+              { sourceUrl: img2, error: 'Timeout from CDN', success: false },
+            ],
+          },
+        };
+      }
+      if (url === '/api/media/upload-from-url') {
+        if (rec.imageUrl === img2) {
+          return { data: { url: 'images/products/r1.webp' } };
+        }
+        throw new Error('CDN 403 Forbidden');
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('CORS blocked'));
+
+    const batchRes = await ProductImportService.ingestRemoteImagesBatch([img1, img2, img3], 'product');
+
+    expect(postSpy).toHaveBeenCalledWith(
+      '/api/media/upload-batch-from-urls',
+      expect.objectContaining({ imageUrls: [img1, img2, img3], entityType: 'product' }),
+      expect.anything(),
+    );
+    expect(batchRes.byUrl[img1]).toMatchObject({
+      rehosted: true,
+      status: 'rehosted',
+      url: 'images/products/p1.webp',
+    });
+    expect(batchRes.byUrl[img2]).toMatchObject({
+      rehosted: true,
+      status: 'rehosted',
+      url: 'images/products/r1.webp',
+    });
+    expect(batchRes.byUrl[img3]).toMatchObject({
+      rehosted: false,
+      status: 'failed',
+      url: img3,
+    });
+    expect(batchRes.byUrl[img3].error).toContain('CDN 403 Forbidden');
+  });
+
+  it('provisionAndBuildProductDraft re-hosts selected gallery and review images and warns on failed external hotlinks', async () => {
+    const source = parseExternalProductUrl('https://www.digikala.com/product/dkp-20672612/?variant_id=83017022');
+    const crawled = parseDigikalaV2Payload(
+      {
+        status: 200,
+        data: {
+          product: {
+            id: 20672612,
+            title_fa: 'هدفون تست',
+            status: 'marketable',
+            category: { id: 1, title_fa: 'هدفون' },
+            brand: { id: 2, title_fa: 'سونی', title_en: 'Sony' },
+            images: {
+              main: { url: ['https://dkstatics-public.digikala.com/digikala-products/g1.jpg?x=1'] },
+              list: [{ url: ['https://dkstatics-public.digikala.com/digikala-products/g2.jpg?x=1'] }],
+            },
+            expert_reviews: {
+              description: '<p>نقد کامل</p><img src="https://dkstatics-public.digikala.com/digikala-review/rv1.jpg?x=1" />',
+            },
+            default_variant: {
+              id: 83017022,
+              sku: 'DKPC-83017022',
+              status: 'marketable',
+              price: { selling_price: 50_000_000 },
+            },
+          },
+        },
+      },
+      source,
+      'backend',
+    );
+
+    vi.spyOn(CategoryService, 'createCategory').mockResolvedValue({
+      id: 10,
+      name: 'هدفون',
+      description: 'هدفون',
+      createdAt: '2026-12-18',
+    });
+    vi.spyOn(BrandService, 'create').mockResolvedValue({
+      id: 20,
+      name: 'سونی',
+      description: 'سونی',
+      createdTime: '2026-12-18',
+      categoryIds: [10],
+    });
+    vi.spyOn(AttributeService, 'getAll').mockResolvedValue([]);
+    vi.spyOn(AttributeService, 'resolveCategoryAttributes').mockResolvedValue([]);
+    vi.spyOn(TagService, 'getAllTags').mockResolvedValue([]);
+    vi.spyOn(TagService, 'createTag').mockImplementation(async (req) => ({
+      id: req.name,
+      name: req.name,
+      slug: req.name,
+      productCount: 0,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }));
+
+    const g1 = 'https://dkstatics-public.digikala.com/digikala-products/g1.jpg';
+    const g2 = 'https://dkstatics-public.digikala.com/digikala-products/g2.jpg';
+    const rv1 = 'https://dkstatics-public.digikala.com/digikala-review/rv1.jpg';
+
+    vi.spyOn(apiClient, 'post').mockImplementation(async (url) => {
+      if (url === '/api/media/upload-batch-from-urls') {
+        return {
+          data: {
+            results: [
+              { sourceUrl: g1, url: 'images/products/g1.webp', success: true },
+              { sourceUrl: g2, error: 'Upstream 502', success: false },
+              { sourceUrl: rv1, url: 'images/products/rv1.webp', success: true },
+            ],
+          },
+        };
+      }
+      throw new Error('Upstream 502');
+    });
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('CORS blocked'));
+
+    const res = await ProductImportService.provisionAndBuildProductDraft({
+      crawled,
+      categoryPlan: ProductImportService.resolveCategoryPlan(crawled.breadcrumbs, []),
+      brandPlan: ProductImportService.resolveBrandPlan(crawled.brand, []),
+      existingCategories: [],
+      existingBrands: [],
+      answers: {
+        name: crawled.seoSuggestedTitleFa,
+        description: crawled.fullDescription,
+        status: 'active',
+        availability: 'available',
+        categoryMode: 'create_chain',
+        brandMode: 'create_new',
+        newBrandName: 'سونی',
+        supplierMode: 'existing',
+        existingSupplierId: 5,
+        currency: 'IRT',
+        inputQuantity: 3,
+        costPrice: 4_000_000,
+        sellingPrice: 5_000_000,
+        quantityUnit: 'piece',
+        reorderThreshold: 1,
+        spaceId: 1,
+        shelfId: 2,
+        selectedImageUrls: [g1, g2],
+        coverImageUrl: g1,
+        rehostImagesToServer: true,
+        includeVariants: true,
+        includeContentBlocks: true,
+        selectedTags: [],
+        createMissingTags: false,
+        plannedAttributes: [],
+      },
+    });
+
+    expect(res.initialData.images).toEqual(['images/products/g1.webp', g2]);
+    expect(res.initialData.coverImage).toBe('images/products/g1.webp');
+    expect(res.initialData.contentBlocks?.find((b) => b.type === 'image')?.image).toBe(
+      'images/products/rv1.webp',
+    );
+    expect(res.metadata.uploadedImagesCount).toBe(1);
+    expect(res.metadata.rehostedReviewImagesCount).toBe(1);
+    expect(res.metadata.fallbackExternalImagesCount).toBe(1);
+    expect(res.metadata.failedImages).toEqual([{ url: g2, error: 'Upstream 502' }]);
+    expect(res.metadata.warnings.some((w) => w.includes('انتقال 1 تصویر به سرور ناموفق بود'))).toBe(
+      true,
+    );
   });
 });

@@ -52,10 +52,12 @@ export interface CrawledImageItem {
   thumbnailUrl?: string;
   isMain?: boolean;
   caption?: string;
+  source?: 'gallery' | 'review';
 }
 
 export interface CrawledVariantOffer {
   externalVariantId: string;
+  sku?: string;
   title: string;
   colorName?: string;
   colorHex?: string;
@@ -70,6 +72,8 @@ export interface CrawledVariantOffer {
   rrpPriceIrr?: number;
   sellingPriceIrt: number;
   rrpPriceIrt?: number;
+  currency?: 'IRT';
+  sourceCurrency?: 'IRR' | string;
   discountPercent?: number;
   orderLimit?: number;
   isAvailable: boolean;
@@ -105,6 +109,7 @@ export interface CrawledProductPayload {
   breadcrumbs: CrawledBreadcrumbNode[];
   brand: CrawledBrandInfo | null;
   images: CrawledImageItem[];
+  reviewImages?: CrawledImageItem[];
   contentBlocks: ProductContentBlock[];
   dimensions: ProductDimension | null;
   variants: ProductVariant[];
@@ -112,12 +117,17 @@ export interface CrawledProductPayload {
   selectedOffer: CrawledVariantOffer | null;
   referencePriceIrt: number;
   referenceRrpIrt?: number;
+  referenceCurrency?: 'IRT';
   specifications: CrawledSpecAttribute[];
   sellerReference?: {
     name?: string;
     rating?: number;
     warranty?: string;
     isOfficial?: boolean;
+    sku?: string;
+    colorName?: string;
+    colorHex?: string;
+    variantId?: string;
   };
   marketableStatus: 'available' | 'out_of_stock' | 'unavailable';
   warnings: string[];
@@ -161,12 +171,33 @@ export interface PlannedCategoryAttributeItem {
   needsOptionAppend?: boolean;
 }
 
+export type ImageRehostItemStatus = 'idle' | 'uploading' | 'rehosted' | 'failed';
+
+export interface ImageRehostResult {
+  sourceUrl: string;
+  url: string;
+  thumbUrl?: string;
+  rehosted: boolean;
+  status: 'rehosted' | 'failed';
+  error?: string;
+}
+
+export interface ImportBackendErrorDetails {
+  status?: number;
+  message?: string;
+  details?: string;
+  attemptedStrategies?: string[];
+  errorCode?: string;
+  kind?: 'upstream_blocked' | 'backend_error' | 'endpoint_unavailable' | 'cors_blocked';
+}
+
 export interface OperatorImportAnswers {
   // Identity & SEO
   name: string;
   description: string;
   status: 'active' | 'inactive';
   availability: 'available' | 'unavailable' | 'discontinued' | 'draft' | 'out_of_stock';
+  selectedOfferId?: string;
 
   // Category
   categoryMode: 'existing' | 'create_chain';
@@ -202,6 +233,7 @@ export interface OperatorImportAnswers {
   selectedImageUrls: string[];
   coverImageUrl: string;
   rehostImagesToServer: boolean;
+  rehostedImageMap?: Record<string, string>;
   includeVariants: boolean;
   includeContentBlocks: boolean;
   selectedTags: string[];
@@ -219,7 +251,9 @@ export interface ProductImportMetadata {
   createdSupplier?: string;
   syncedAttributesCount: number;
   uploadedImagesCount: number;
+  rehostedReviewImagesCount?: number;
   fallbackExternalImagesCount: number;
+  failedImages?: { url: string; error?: string }[];
   warnings: string[];
 }
 

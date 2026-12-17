@@ -1,7 +1,9 @@
 import apiClient from '@/lib/api-client';
-import { ImageEntityType, uploadImage } from '@/lib/image-upload';
+import { ImageEntityType, getUploadErrorMessage, uploadImage } from '@/lib/image-upload';
+import { extractMissingPermission, parseApiError } from '@/lib/notify-error';
 import {
   buildProductAttributeValueForSpec,
+  canonicalizeImageUrl,
   generateAttributeCode,
   normalizeComparisonKey,
   normalizePersianText,
@@ -33,6 +35,8 @@ import {
   CrawledBreadcrumbNode,
   CrawledProductPayload,
   CrawledSpecAttribute,
+  ImageRehostResult,
+  ImportBackendErrorDetails,
   OperatorImportAnswers,
   PlannedCategoryAttributeItem,
   ProvisionedProductImportResult,
@@ -41,13 +45,139 @@ import {
 export class ImportNetworkFallbackError extends Error {
   public readonly directApiUrl?: string;
   public readonly sourceUrl: string;
+  public readonly statusCode?: number;
+  public readonly backendMessage?: string;
+  public readonly backendDetails?: string;
+  public readonly attemptedStrategies?: string[];
+  public readonly errorCode?: string;
+  public readonly kind?: ImportBackendErrorDetails['kind'];
 
-  constructor(message: string, sourceUrl: string, directApiUrl?: string) {
+  constructor(
+    message: string,
+    sourceUrl: string,
+    directApiUrl?: string,
+    backendError?: ImportBackendErrorDetails,
+  ) {
     super(message);
     this.name = 'ImportNetworkFallbackError';
     this.sourceUrl = sourceUrl;
     this.directApiUrl = directApiUrl;
+    this.statusCode = backendError?.status;
+    this.backendMessage = backendError?.message;
+    this.backendDetails = backendError?.details;
+    this.attemptedStrategies = backendError?.attemptedStrategies;
+    this.errorCode = backendError?.errorCode;
+    this.kind = backendError?.kind;
   }
+}
+
+function asObj(val: unknown): Record<string, unknown> | null {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as Record<string, unknown>)
+    : null;
+}
+
+function extractBackendImportError(err: unknown): ImportBackendErrorDetails {
+  const axiosErr = err as {
+    response?: { status?: number; data?: unknown };
+    message?: string;
+  };
+  const status = axiosErr?.response?.status;
+  const rawData = axiosErr?.response?.data;
+
+  let parsedData: unknown = rawData;
+  if (typeof rawData === 'string' && rawData.trim().startsWith('{')) {
+    try {
+      parsedData = JSON.parse(rawData);
+    } catch {
+      // keep raw string
+    }
+  }
+
+  const top = asObj(parsedData);
+  const nested = asObj(top?.data);
+
+  const pickStr = (...vals: unknown[]): string | undefined => {
+    for (const v of vals) {
+      if (typeof v === 'string' && v.trim()) return v.trim();
+    }
+    return undefined;
+  };
+
+  const pickStrategies = (...vals: unknown[]): string[] | undefined => {
+    for (const v of vals) {
+      if (Array.isArray(v)) {
+        const items = v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        if (items.length > 0) return items;
+      }
+    }
+    return undefined;
+  };
+
+  const message =
+    pickStr(
+      top?.message,
+      nested?.message,
+      top?.title,
+      nested?.title,
+      top?.error,
+      nested?.error,
+      typeof parsedData === 'string' ? parsedData : undefined,
+      axiosErr?.message,
+    ) || undefined;
+
+  const details = pickStr(top?.details, nested?.details, top?.detail, nested?.detail);
+  const attemptedStrategies = pickStrategies(
+    top?.attemptedStrategies,
+    nested?.attemptedStrategies,
+  );
+  const errorCode = pickStr(top?.errorCode, nested?.errorCode);
+
+  return {
+    status: typeof status === 'number' ? status : typeof top?.statusCode === 'number' ? top.statusCode : undefined,
+    message,
+    details,
+    attemptedStrategies,
+    errorCode,
+  };
+}
+
+function formatBackendDiagnosticMessage(
+  info: ImportBackendErrorDetails,
+  isDigikala: boolean,
+): string {
+  const status = info.status;
+  let headline: string;
+  if (status === 502) {
+    headline =
+      'سرور نتوانست اطلاعات محصول را از سایت مبدا دریافت کند (خطای ۵۰۲ — احتمال مسدودسازی IP سرور توسط دیجی‌کالا / Cloudflare).';
+  } else if (status === 503 || status === 504) {
+    headline = `سرویس مبدا موقتاً در دسترس نیست یا زمان انتظار پاسخ سرور به پایان رسید (خطای ${status}).`;
+  } else if (status === 500) {
+    headline = 'خطای داخلی سرور هنگام پردازش و خزش لینک محصول رخ داد (خطای ۵۰۰).';
+  } else if (status === 429) {
+    headline = 'تعداد درخواست‌های واکشی در سرور موقتاً به سقف مجاز رسیده است (خطای ۴۲۹).';
+  } else {
+    headline = 'واکشی خودکار از سمت سرور با خطا مواجه شد.';
+  }
+
+  const parts: string[] = [headline];
+  if (info.message && info.message !== headline) {
+    parts.push(`پیام سرور: ${info.message}`);
+  }
+  if (info.details) {
+    parts.push(`جزئیات: ${info.details}`);
+  }
+  if (info.attemptedStrategies && info.attemptedStrategies.length > 0) {
+    parts.push(`روش‌های بررسی‌شده: ${info.attemptedStrategies.join('، ')}`);
+  }
+  parts.push(
+    isDigikala
+      ? 'می‌توانید با دکمه «باز کردن JSON دیجی‌کالا در تب جدید» داده را از مرورگر خود کپی و با یک کلیک پردازش کنید.'
+      : 'می‌توانید سورس صفحه (Ctrl+U) یا JSON محصول را در بخش ورود دستی جای‌گذاری کنید.',
+  );
+
+  return parts.join(' ');
 }
 
 function unwrapDto<T>(raw: unknown): T {
@@ -88,6 +218,12 @@ export class ProductImportService {
     const source = parseExternalProductUrl(rawUrl);
 
     // Tier 1: Backend scraper endpoint
+    let tier1UnavailableReason = '';
+    const directDigikalaApiUrl =
+      source.platform === 'digikala' && source.externalProductId
+        ? `https://api.digikala.com/v2/product/${source.externalProductId}/`
+        : undefined;
+
     try {
       const response = await apiClient.post<unknown>(
         '/api/product/import-from-url',
@@ -99,6 +235,28 @@ export class ProductImportService {
         },
         { _skipAuthLogout: true },
       );
+
+      const rawRespObj = asObj(response.data);
+      if (rawRespObj && rawRespObj.success === false) {
+        const structuredErr = extractBackendImportError({ response: { status: typeof rawRespObj.statusCode === 'number' ? rawRespObj.statusCode : 502, data: rawRespObj } });
+        if (structuredErr.status === 403) {
+          throw new Error(
+            structuredErr.message || 'شما مجوز لازم برای ثبت هوشمند محصول از لینک را ندارید.',
+          );
+        }
+        throw new ImportNetworkFallbackError(
+          formatBackendDiagnosticMessage(structuredErr, source.platform === 'digikala'),
+          source.normalizedUrl,
+          directDigikalaApiUrl,
+          {
+            ...structuredErr,
+            kind:
+              structuredErr.status === 502 || structuredErr.status === 503 || structuredErr.status === 504
+                ? 'upstream_blocked'
+                : 'backend_error',
+          },
+        );
+      }
 
       const unwrapped = unwrapDto<Record<string, unknown>>(response.data);
       if (unwrapped && typeof unwrapped === 'object') {
@@ -118,30 +276,74 @@ export class ProductImportService {
           return parseDigikalaV2Payload(unwrapped.rawPayload, source, 'backend');
         }
         const dataField = unwrapped.data as Record<string, unknown> | undefined;
-        if (unwrapped.product || dataField?.product) {
+        if (unwrapped.product || dataField?.product || unwrapped.props) {
           return parseDigikalaV2Payload(unwrapped, source, 'backend');
         }
       }
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { status?: number; data?: { message?: string } } };
-      const status = axiosErr?.response?.status;
+      if (err instanceof ImportNetworkFallbackError) {
+        throw err;
+      }
+
+      const backendErr = extractBackendImportError(err);
+      const status = backendErr.status;
+
       if (status === 403) {
+        const missingPerm = extractMissingPermission(backendErr.message);
+        if (missingPerm) {
+          const parsedPermErr = parseApiError(
+            err,
+            'شما مجوز لازم برای ثبت هوشمند محصول از لینک را ندارید.',
+          );
+          const msg = backendErr.details
+            ? `${parsedPermErr.userMessage} (${backendErr.details})`
+            : parsedPermErr.userMessage;
+          throw new Error(msg);
+        }
+        const baseMsg =
+          backendErr.message || 'شما مجوز لازم برای ثبت هوشمند محصول از لینک را ندارید.';
+        throw new Error(backendErr.details ? `${baseMsg} (${backendErr.details})` : baseMsg);
+      }
+
+      if (status === 401) {
         throw new Error(
-          axiosErr?.response?.data?.message || 'شما مجوز لازم برای ثبت هوشمند محصول از لینک را ندارید.',
+          backendErr.message || 'احراز هویت انجام نشد یا نشست شما منقضی شده است؛ لطفاً دوباره وارد شوید.',
         );
       }
+
       if (status === 400 || status === 422) {
-        throw new Error(
-          axiosErr?.response?.data?.message || 'لینک ارسالی توسط سرور معتبر شناخته نشد.',
+        const baseMsg = backendErr.message || 'لینک ارسالی توسط سرور معتبر شناخته نشد.';
+        throw new Error(backendErr.details ? `${baseMsg} (${backendErr.details})` : baseMsg);
+      }
+
+      if (
+        status === 502 ||
+        status === 503 ||
+        status === 504 ||
+        status === 500 ||
+        status === 429
+      ) {
+        const kind: ImportBackendErrorDetails['kind'] =
+          status === 502 || status === 503 || status === 504
+            ? 'upstream_blocked'
+            : 'backend_error';
+        throw new ImportNetworkFallbackError(
+          formatBackendDiagnosticMessage(backendErr, source.platform === 'digikala'),
+          source.normalizedUrl,
+          directDigikalaApiUrl,
+          { ...backendErr, kind },
         );
       }
-      // 404 / 405 / 501 / Network Error on unimplemented backend endpoint -> continue to Tier 2
+
+      // Only 404 / 405 / 501 (unimplemented route) or network error (!status) fall through to Tier 2
+      tier1UnavailableReason = status
+        ? `پاسخ HTTP ${status} از اندپوینت بک‌اند`
+        : backendErr.message || 'عدم دسترسی به سرور بک‌اند';
     }
 
     // Tier 2A: Vite Dev Server proxy for Digikala v2 API
     if (source.platform === 'digikala' && source.externalProductId) {
       const digikalaApiPath = `/v2/product/${source.externalProductId}/`;
-      const directDigikalaApiUrl = `https://api.digikala.com${digikalaApiPath}`;
 
       if (isDevEnvironment()) {
         try {
@@ -159,7 +361,7 @@ export class ProductImportService {
 
       // Tier 2B: Direct CORS fetch to Digikala public API v2
       try {
-        const directResp = await fetch(directDigikalaApiUrl, {
+        const directResp = await fetch(directDigikalaApiUrl!, {
           headers: { Accept: 'application/json' },
         });
         if (directResp.ok) {
@@ -170,10 +372,17 @@ export class ProductImportService {
         // Blocked by CORS or network
       }
 
+      const fallbackDetail = tier1UnavailableReason
+        ? `(${tier1UnavailableReason}) `
+        : '';
       throw new ImportNetworkFallbackError(
-        'واکشی مستقیم از مرورگر به دلیل محدودیت CORS مسدود شد و اندپوینت خزش بک‌اند هنوز فعال نیست. می‌توانید پاسخ JSON لینک کمکی زیر را کپی و در بخش ورود دستی جای‌گذاری کنید.',
+        `واکشی مستقیم از مرورگر به دلیل محدودیت CORS مسدود شد و اندپوینت خزش بک‌اند در دسترس نبود ${fallbackDetail}. می‌توانید با دکمه‌های بخش ورود دستی زیر، داده JSON دیجی‌کالا را در تب جدید باز کرده و با یک کلیک پردازش کنید.`,
         source.normalizedUrl,
         directDigikalaApiUrl,
+        {
+          kind: 'cors_blocked',
+          details: tier1UnavailableReason || undefined,
+        },
       );
     }
 
@@ -191,8 +400,13 @@ export class ProductImportService {
     }
 
     throw new ImportNetworkFallbackError(
-      'واکشی مستقیم این دامنه از مرورگر به دلیل سیاست امنیتی CORS نیازمند فعال‌سازی اندپوینت بک‌اند (/api/product/import-from-url) است. در حال حاضر می‌توانید سورس صفحه (Ctrl+U) یا JSON محصول را در کادر زیر قرار دهید.',
+      `واکشی مستقیم این دامنه از مرورگر به دلیل سیاست امنیتی CORS مسدود شد${tier1UnavailableReason ? ` (${tier1UnavailableReason})` : ''}. می‌توانید سورس صفحه (Ctrl+U) یا JSON محصول را در کادر ورود دستی قرار دهید.`,
       source.normalizedUrl,
+      undefined,
+      {
+        kind: 'cors_blocked',
+        details: tier1UnavailableReason || undefined,
+      },
     );
   }
 
@@ -427,47 +641,71 @@ export class ProductImportService {
   }
 
   /**
-   * Downloads a remote image, compresses it to WebP, and uploads it to our Media storage.
-   * Uses backend `/api/media/upload-from-url` if available, falls back to client-side Canvas WebP,
-   * and gracefully returns the canonical remote URL if CORS prevents binary read.
+   * Downloads a remote image, converts to WebP, and uploads it to our Media storage.
+   * Tries backend `POST /api/media/upload-from-url`, falls back to client-side Canvas WebP
+   * (via Vite dev proxy or CORS fetch), and returns `{ url, rehosted, status, error }`.
    */
   static async ingestRemoteImage(
     remoteUrl: string,
     entityType: ImageEntityType,
     indexHint = 1,
-  ): Promise<{ url: string; rehosted: boolean }> {
+  ): Promise<ImageRehostResult> {
     const trimmed = remoteUrl.trim();
-    if (!trimmed) return { url: '', rehosted: false };
+    if (!trimmed) {
+      return { sourceUrl: '', url: '', rehosted: false, status: 'failed', error: 'آدرس تصویر خالی است.' };
+    }
 
-    // 1. Try server-side remote image ingestion endpoint if backend supports it
+    // Already hosted locally / relative path / data URI
+    if (!/^https?:\/\//i.test(trimmed)) {
+      return { sourceUrl: trimmed, url: trimmed, rehosted: true, status: 'rehosted' };
+    }
+
+    const folderMap: Record<ImageEntityType, string> = {
+      product: 'products',
+      brand: 'brands',
+      category: 'categories',
+      banner: 'banners',
+      'banner-desktop': 'banners',
+      'banner-mobile': 'banners',
+    };
+    const normalizedEntity =
+      entityType === 'banner-desktop' || entityType === 'banner-mobile' ? 'banner' : entityType;
+    const folder = folderMap[entityType];
+
+    let serverError = '';
+
+    // 1. Try server-side remote image ingestion endpoint
     try {
-      const folderMap: Record<ImageEntityType, string> = {
-        product: 'products',
-        brand: 'brands',
-        category: 'categories',
-        banner: 'banners',
-        'banner-desktop': 'banners',
-        'banner-mobile': 'banners',
-      };
       const resp = await apiClient.post<unknown>(
         '/api/media/upload-from-url',
         {
           imageUrl: trimmed,
-          entityType: entityType === 'banner-desktop' || entityType === 'banner-mobile' ? 'banner' : entityType,
-          folder: folderMap[entityType],
+          entityType: normalizedEntity,
+          folder,
         },
         { _skipAuthLogout: true },
       );
-      const dto = unwrapDto<{ url?: string; Url?: string }>(resp.data);
+      const dto = unwrapDto<{ url?: string; Url?: string; thumbUrl?: string; ThumbUrl?: string }>(
+        resp.data,
+      );
       const uploadedPath = dto?.url || dto?.Url;
       if (uploadedPath && typeof uploadedPath === 'string') {
-        return { url: uploadedPath.trim(), rehosted: true };
+        return {
+          sourceUrl: trimmed,
+          url: uploadedPath.trim(),
+          thumbUrl: dto?.thumbUrl || dto?.ThumbUrl,
+          rehosted: true,
+          status: 'rehosted',
+        };
       }
-    } catch {
-      // Endpoint not yet deployed or failed; fall through to client-side WebP upload
+      serverError = 'پاسخ نامعتبر از اندپوینت انتقال تصویر سرور دریافت شد.';
+    } catch (err: unknown) {
+      const backendErr = extractBackendImportError(err);
+      serverError = backendErr.message || getUploadErrorMessage(err, 'خطا در انتقال تصویر از سرور');
     }
 
     // 2. Fetch binary via Vite dev proxy (for dkstatics) or CORS fetch, compress to WebP & upload
+    let clientError = '';
     try {
       const fetchUrl = rewriteCdnUrlForDevProxy(trimmed);
       const imgResp = await fetch(fetchUrl, { mode: 'cors' });
@@ -478,14 +716,183 @@ export class ProductImportService {
           const ext = mime.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg';
           const file = new File([blob], `imported-${entityType}-${indexHint}.${ext}`, { type: mime });
           const storedUrl = await uploadImage(file, entityType);
-          return { url: storedUrl, rehosted: true };
+          return {
+            sourceUrl: trimmed,
+            url: storedUrl,
+            rehosted: true,
+            status: 'rehosted',
+          };
         }
+        clientError = 'فایل تصویر خالی بود.';
+      } else {
+        clientError = `خطای HTTP ${imgResp.status} در دریافت مستقیم تصویر`;
       }
-    } catch {
-      // Graceful fallback to external HTTPS URL
+    } catch (err: unknown) {
+      clientError = err instanceof Error ? err.message : 'محدودیت CORS در دریافت مستقیم تصویر';
     }
 
-    return { url: trimmed, rehosted: false };
+    return {
+      sourceUrl: trimmed,
+      url: trimmed,
+      rehosted: false,
+      status: 'failed',
+      error: serverError || clientError || 'خطا در دانلود و ذخیره تصویر روی سرور',
+    };
+  }
+
+  /**
+   * Re-hosts multiple remote images using `POST /api/media/upload-batch-from-urls`,
+   * falling back to `ingestRemoteImage` (`/api/media/upload-from-url` per image) for any
+   * missing/failed items or when the batch endpoint is unavailable.
+   */
+  static async ingestRemoteImagesBatch(
+    urls: string[],
+    entityType: ImageEntityType = 'product',
+    options?: {
+      onItemResolved?: (result: ImageRehostResult, completedCount: number, totalCount: number) => void;
+    },
+  ): Promise<{
+    results: ImageRehostResult[];
+    byUrl: Record<string, ImageRehostResult>;
+  }> {
+    const folderMap: Record<ImageEntityType, string> = {
+      product: 'products',
+      brand: 'brands',
+      category: 'categories',
+      banner: 'banners',
+      'banner-desktop': 'banners',
+      'banner-mobile': 'banners',
+    };
+    const normalizedEntity =
+      entityType === 'banner-desktop' || entityType === 'banner-mobile' ? 'banner' : entityType;
+    const folder = folderMap[entityType];
+
+    const uniqueUrls: string[] = [];
+    const seenInput = new Set<string>();
+    for (const raw of urls) {
+      const trimmed = (raw || '').trim();
+      if (!trimmed || seenInput.has(trimmed)) continue;
+      seenInput.add(trimmed);
+      uniqueUrls.push(trimmed);
+    }
+
+    const byUrl: Record<string, ImageRehostResult> = {};
+    if (uniqueUrls.length === 0) {
+      return { results: [], byUrl };
+    }
+
+    const remoteUrls: string[] = [];
+    for (const u of uniqueUrls) {
+      if (!/^https?:\/\//i.test(u)) {
+        const localRes: ImageRehostResult = {
+          sourceUrl: u,
+          url: u,
+          rehosted: true,
+          status: 'rehosted',
+        };
+        byUrl[u] = localRes;
+        options?.onItemResolved?.(localRes, Object.keys(byUrl).length, uniqueUrls.length);
+      } else {
+        remoteUrls.push(u);
+      }
+    }
+
+    if (remoteUrls.length > 0) {
+      // 1. Try batch ingestion endpoint first
+      try {
+        const resp = await apiClient.post<unknown>(
+          '/api/media/upload-batch-from-urls',
+          {
+            imageUrls: remoteUrls,
+            entityType: normalizedEntity,
+            folder,
+            items: remoteUrls.map((imageUrl) => ({
+              imageUrl,
+              entityType: normalizedEntity,
+              folder,
+            })),
+          },
+          { _skipAuthLogout: true },
+        );
+
+        const rawData = resp.data;
+        const unwrapped = unwrapDto<unknown>(rawData);
+        const unwrappedObj = asObj(unwrapped);
+        const batchList = Array.isArray(unwrapped)
+          ? unwrapped
+          : Array.isArray(unwrappedObj?.results)
+            ? unwrappedObj.results
+            : Array.isArray(unwrappedObj?.items)
+              ? unwrappedObj.items
+              : Array.isArray(unwrappedObj?.uploaded)
+                ? unwrappedObj.uploaded
+                : [];
+
+        const canonToInput = new Map<string, string>();
+        for (const u of remoteUrls) {
+          canonToInput.set(canonicalizeImageUrl(u).cleanUrl, u);
+        }
+
+        batchList.forEach((rawItem, idx) => {
+          const item = asObj(rawItem);
+          if (!item) return;
+          const srcRaw =
+            (typeof item.sourceUrl === 'string' && item.sourceUrl) ||
+            (typeof item.imageUrl === 'string' && item.imageUrl) ||
+            (typeof item.originalUrl === 'string' && item.originalUrl) ||
+            (typeof item.inputUrl === 'string' && item.inputUrl) ||
+            remoteUrls[idx] ||
+            '';
+          const matchedSource =
+            remoteUrls.find((u) => u === srcRaw) ||
+            canonToInput.get(canonicalizeImageUrl(srcRaw).cleanUrl);
+          if (!matchedSource) return;
+
+          const uploadedUrl =
+            (typeof item.url === 'string' && item.url.trim()) ||
+            (typeof item.Url === 'string' && item.Url.trim()) ||
+            (typeof item.storedUrl === 'string' && item.storedUrl.trim()) ||
+            (typeof item.path === 'string' && item.path.trim()) ||
+            '';
+          const thumbUrl =
+            (typeof item.thumbUrl === 'string' && item.thumbUrl.trim()) ||
+            (typeof item.ThumbUrl === 'string' && item.ThumbUrl.trim()) ||
+            undefined;
+          const itemOk = item.success !== false && item.ok !== false && !item.error && Boolean(uploadedUrl);
+
+          if (itemOk) {
+            const res: ImageRehostResult = {
+              sourceUrl: matchedSource,
+              url: uploadedUrl,
+              thumbUrl,
+              rehosted: true,
+              status: 'rehosted',
+            };
+            byUrl[matchedSource] = res;
+            options?.onItemResolved?.(res, Object.keys(byUrl).length, uniqueUrls.length);
+          }
+        });
+      } catch {
+        // Batch endpoint unavailable or failed; fall back to per-image upload-from-url below
+      }
+
+      // 2. Fallback per image via /api/media/upload-from-url (+ client WebP fallback) for any unresolved URLs
+      const remaining = remoteUrls.filter((u) => !byUrl[u]);
+      const CONCURRENCY = 3;
+      for (let i = 0; i < remaining.length; i += CONCURRENCY) {
+        const chunk = remaining.slice(i, i + CONCURRENCY);
+        await Promise.all(
+          chunk.map(async (u, offset) => {
+            const res = await ProductImportService.ingestRemoteImage(u, entityType, i + offset + 1);
+            byUrl[u] = res;
+            options?.onItemResolved?.(res, Object.keys(byUrl).length, uniqueUrls.length);
+          }),
+        );
+      }
+    }
+
+    const results = uniqueUrls.map((u) => byUrl[u]);
+    return { results, byUrl };
   }
 
   /**
@@ -579,9 +986,17 @@ export class ProductImportService {
         finalBrandId = duplicateHit.id;
       } else {
         let brandLogoPath: string | undefined;
-        if (brandPlan.logoUrl && answers.rehostImagesToServer) {
+        const preRehostedLogo = brandPlan.logoUrl ? answers.rehostedImageMap?.[brandPlan.logoUrl] : undefined;
+        if (preRehostedLogo) {
+          brandLogoPath = preRehostedLogo;
+        } else if (brandPlan.logoUrl && answers.rehostImagesToServer) {
           const logoRes = await ProductImportService.ingestRemoteImage(brandPlan.logoUrl, 'brand', 1);
           brandLogoPath = logoRes.url || undefined;
+          if (!logoRes.rehosted) {
+            warnings.push(
+              `لوگوی برند «${brandName}» به سرور منتقل نشد (${logoRes.error || 'خطای شبکه'}) و با لینک خارجی ثبت گردید.`,
+            );
+          }
         } else if (brandPlan.logoUrl) {
           brandLogoPath = brandPlan.logoUrl;
         }
@@ -873,29 +1288,79 @@ export class ProductImportService {
       }
     }
 
-    // ---- Step 6: Gallery & Content Images WebP Re-hosting ----
-    onProgress?.('در حال بهینه‌سازی WebP و بارگذاری تصاویر محصول...', 88);
+    // ---- Step 6: Gallery & Content Images Batch WebP Re-hosting ----
+    onProgress?.('در حال انتقال و بهینه‌سازی تصاویر گالری و نقد محصول...', 88);
     const chosenGalleryUrls = answers.selectedImageUrls.slice(0, 5);
+    const reviewImageUrls =
+      answers.includeContentBlocks && crawled.contentBlocks.length > 0
+        ? crawled.contentBlocks
+            .filter((b): b is ProductContentBlock & { image: string } => b.type === 'image' && Boolean(b.image))
+            .map((b) => b.image)
+        : [];
+
+    const preRehostedMap = answers.rehostedImageMap ?? {};
+    const urlsNeedingBatch = Array.from(new Set([...chosenGalleryUrls, ...reviewImageUrls])).filter(
+      (u) => !preRehostedMap[u] && /^https?:\/\//i.test(u),
+    );
+
+    let batchResultMap: Record<string, ImageRehostResult> = {};
+    if (answers.rehostImagesToServer && urlsNeedingBatch.length > 0) {
+      const batchRes = await ProductImportService.ingestRemoteImagesBatch(urlsNeedingBatch, 'product', {
+        onItemResolved: (_res, done, total) => {
+          const pct = 86 + Math.round((done / Math.max(1, total)) * 10);
+          onProgress?.(`در حال انتقال تصاویر به سرور (${done} از ${total})...`, pct);
+        },
+      });
+      batchResultMap = batchRes.byUrl;
+    }
+
+    const resolveRehosted = (srcUrl: string): ImageRehostResult => {
+      if (preRehostedMap[srcUrl]) {
+        return { sourceUrl: srcUrl, url: preRehostedMap[srcUrl], rehosted: true, status: 'rehosted' };
+      }
+      if (!/^https?:\/\//i.test(srcUrl)) {
+        return { sourceUrl: srcUrl, url: srcUrl, rehosted: true, status: 'rehosted' };
+      }
+      if (batchResultMap[srcUrl]) {
+        return batchResultMap[srcUrl];
+      }
+      return {
+        sourceUrl: srcUrl,
+        url: srcUrl,
+        rehosted: false,
+        status: 'failed',
+        error: answers.rehostImagesToServer ? 'انتقال تصویر انجام نشد' : 'انتقال به سرور غیرفعال بود',
+      };
+    };
+
     let uploadedImagesCount = 0;
+    let rehostedReviewImagesCount = 0;
     let fallbackExternalImagesCount = 0;
+    const failedImages: { url: string; error?: string }[] = [];
     const finalGalleryImages: string[] = [];
     let finalCoverImage = '';
 
     for (let idx = 0; idx < chosenGalleryUrls.length; idx++) {
       const srcUrl = chosenGalleryUrls[idx];
       if (answers.rehostImagesToServer) {
-        const res = await ProductImportService.ingestRemoteImage(srcUrl, 'product', idx + 1);
+        const res = resolveRehosted(srcUrl);
         if (res.url) {
           finalGalleryImages.push(res.url);
-          if (res.rehosted) uploadedImagesCount++;
-          else fallbackExternalImagesCount++;
+          if (res.rehosted) {
+            uploadedImagesCount++;
+          } else {
+            fallbackExternalImagesCount++;
+            failedImages.push({ url: srcUrl, error: res.error });
+          }
           if (srcUrl === answers.coverImageUrl || (!finalCoverImage && idx === 0)) {
             finalCoverImage = res.url;
           }
         }
       } else {
         finalGalleryImages.push(srcUrl);
-        fallbackExternalImagesCount++;
+        if (/^https?:\/\//i.test(srcUrl)) {
+          fallbackExternalImagesCount++;
+        }
         if (srcUrl === answers.coverImageUrl || (!finalCoverImage && idx === 0)) {
           finalCoverImage = srcUrl;
         }
@@ -906,34 +1371,62 @@ export class ProductImportService {
       finalCoverImage = finalGalleryImages[0];
     }
 
-    if (answers.rehostImagesToServer && fallbackExternalImagesCount > 0) {
-      warnings.push(
-        `${fallbackExternalImagesCount} تصویر به دلیل محدودیت CORS شبکه خارجی به صورت لینک مستقیم CDN ثبت شد (با فعال‌سازی اندپوینت بک‌اند /api/media/upload-from-url، ذخیره داخلی WebP انجام می‌شود).`,
-      );
-    }
-
     let finalContentBlocks: ProductContentBlock[] = [];
     if (answers.includeContentBlocks && crawled.contentBlocks.length > 0) {
-      finalContentBlocks = await Promise.all(
-        crawled.contentBlocks.map(async (block, idx) => {
-          if (block.type === 'image' && block.image && answers.rehostImagesToServer) {
-            const r = await ProductImportService.ingestRemoteImage(block.image, 'product', 100 + idx);
-            return { ...block, image: r.url || block.image, sortOrder: idx };
+      finalContentBlocks = crawled.contentBlocks.map((block, idx) => {
+        if (block.type === 'image' && block.image) {
+          if (answers.rehostImagesToServer) {
+            const res = resolveRehosted(block.image);
+            if (res.rehosted) {
+              rehostedReviewImagesCount++;
+            } else {
+              fallbackExternalImagesCount++;
+              failedImages.push({ url: block.image, error: res.error });
+            }
+            return { ...block, image: res.url || block.image, sortOrder: idx };
           }
-          return { ...block, sortOrder: idx };
-        }),
+          if (/^https?:\/\//i.test(block.image)) {
+            fallbackExternalImagesCount++;
+          }
+        }
+        return { ...block, sortOrder: idx };
+      });
+    }
+
+    if (answers.rehostImagesToServer && failedImages.length > 0) {
+      const sampleErrors = failedImages
+        .map((f) => f.error)
+        .filter((e): e is string => Boolean(e))
+        .slice(0, 2)
+        .join('؛ ');
+      warnings.push(
+        `هشدار مهم: انتقال ${failedImages.length} تصویر به سرور ناموفق بود و فعلاً با لینک خارجی ذخیره شدند${sampleErrors ? ` (${sampleErrors})` : ''}. پیش از انتشار نهایی، تصاویر را بررسی یا مجدداً آپلود کنید.`,
+      );
+    } else if (!answers.rehostImagesToServer && fallbackExternalImagesCount > 0) {
+      warnings.push(
+        `توجه: گزینه انتقال تصاویر به سرور غیرفعال بود؛ ${fallbackExternalImagesCount} تصویر به صورت لینک خارجی CDN ثبت شد و در صورت مسدود شدن لینک مبدا نمایش داده نخواهد شد.`,
       );
     }
 
     // ---- Step 7: Assemble Complete 7-Tab Product Draft ----
     onProgress?.('در حال آماده‌سازی فرم ۷ مرحله‌ای محصول...', 98);
 
+    const activeOffer =
+      (answers.selectedOfferId
+        ? crawled.offers.find((o) => o.externalVariantId === answers.selectedOfferId)
+        : undefined) ?? crawled.selectedOffer;
+
     const todayIso = new Date().toISOString().split('T')[0];
     const sourceRefNote = [
       `واردشده از ${crawled.source.platformLabel}`,
       crawled.source.externalProductId ? `شناسه: ${crawled.source.externalProductId}` : '',
-      crawled.source.externalVariantId ? `تنوع: ${crawled.source.externalVariantId}` : '',
-      crawled.sellerReference?.warranty ? `گارانتی مرجع: ${crawled.sellerReference.warranty}` : '',
+      activeOffer?.externalVariantId || crawled.source.externalVariantId
+        ? `تنوع: ${activeOffer?.externalVariantId || crawled.source.externalVariantId}`
+        : '',
+      activeOffer?.sku ? `SKU: ${activeOffer.sku}` : '',
+      activeOffer?.warrantyName || crawled.sellerReference?.warranty
+        ? `گارانتی مرجع: ${activeOffer?.warrantyName || crawled.sellerReference?.warranty}`
+        : '',
       answers.batchNotes?.trim() || '',
     ]
       .filter(Boolean)
@@ -999,13 +1492,15 @@ export class ProductImportService {
         sourceUrl: crawled.source.normalizedUrl,
         platformLabel: crawled.source.platformLabel,
         externalProductId: crawled.source.externalProductId,
-        externalVariantId: crawled.source.externalVariantId,
+        externalVariantId: activeOffer?.externalVariantId || crawled.source.externalVariantId,
         createdCategories,
         createdBrand: createdBrandName,
         createdSupplier: createdSupplierName,
         syncedAttributesCount,
         uploadedImagesCount,
+        rehostedReviewImagesCount,
         fallbackExternalImagesCount,
+        failedImages: failedImages.length > 0 ? failedImages : undefined,
         warnings,
       },
     };

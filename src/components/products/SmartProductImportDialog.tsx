@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
+  Bookmark,
   Boxes,
   Check,
   CheckCircle2,
   ClipboardPaste,
+  Copy,
   ExternalLink,
   FileCode2,
   FolderTree,
@@ -17,12 +20,15 @@ import {
   PackagePlus,
   Palette,
   Plus,
+  RefreshCw,
   Search,
+  ShieldAlert,
   Sparkles,
   Star,
   Tag as TagIcon,
   TrendingUp,
   Truck,
+  UploadCloud,
   Wand2,
   Warehouse,
   X,
@@ -60,6 +66,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatPersianNumber, formatPrice } from '@/lib/format';
+import { resolveImageUrl } from '@/lib/image-upload';
 import { parseExternalProductUrl } from '@/lib/product-import-parser';
 import { cn } from '@/lib/utils';
 import { AttributeService } from '@/services/attribute-service';
@@ -76,11 +83,22 @@ import { ATTRIBUTE_DATA_TYPES, AttributeDataType } from '@/types/attribute';
 import { QuantityUnit } from '@/types/product';
 import {
   CrawledProductPayload,
+  ImageRehostItemStatus,
+  ImageRehostResult,
   OperatorImportAnswers,
   PlannedCategoryAttributeItem,
   ProvisionedProductImportResult,
 } from '@/types/product-import';
 import { StorageSpaceTypeLabels } from '@/types/storage';
+
+const DIGIKALA_BOOKMARKLET_CODE =
+  "javascript:(()=>{const n=document.getElementById('__NEXT_DATA__');const t=n?n.textContent:document.body.innerText;navigator.clipboard.writeText(t).then(()=>alert('داده محصول کپی شد! به پنل برگردید و دکمه چسباندن و پردازش را بزنید.')).catch(()=>prompt('کپی کنید (Ctrl+C):',t.slice(0,200)));})();";
+
+interface ImageRehostUiEntry {
+  status: ImageRehostItemStatus;
+  rehostedUrl?: string;
+  error?: string;
+}
 
 interface SmartProductImportDialogProps {
   open: boolean;
@@ -115,12 +133,20 @@ export function SmartProductImportDialog({
   const [urlInput, setUrlInput] = useState('');
   const [isCrawling, setIsCrawling] = useState(false);
   const [showManualFallback, setShowManualFallback] = useState(false);
+  const [showBookmarkletHelp, setShowBookmarkletHelp] = useState(false);
   const [manualRawInput, setManualRawInput] = useState('');
   const [fallbackDirectApiUrl, setFallbackDirectApiUrl] = useState<string | undefined>();
+  const [fallbackError, setFallbackError] = useState<ImportNetworkFallbackError | null>(null);
+  const [crawlBlockingError, setCrawlBlockingError] = useState<string | null>(null);
 
   // ---- Crawled payload & operator answers ----
   const [crawled, setCrawled] = useState<CrawledProductPayload | null>(null);
   const [selectedOfferId, setSelectedOfferId] = useState<string>('');
+  const [activeReviewTab, setActiveReviewTab] = useState<string>('attributes');
+  const [imageRehostMap, setImageRehostMap] = useState<Record<string, ImageRehostUiEntry>>({});
+  const [isRehostingBatch, setIsRehostingBatch] = useState(false);
+  const [rehostProgress, setRehostProgress] = useState<{ done: number; total: number } | null>(null);
+  const [hotlinkConfirmationRequired, setHotlinkConfirmationRequired] = useState(false);
   const [attrSearch, setAttrSearch] = useState('');
   const [attrOverrides, setAttrOverrides] = useState<
     Record<string, Partial<PlannedCategoryAttributeItem>>
@@ -281,12 +307,17 @@ export function SmartProductImportDialog({
 
     setCrawled(payload);
     setAttrOverrides({});
+    setImageRehostMap({});
+    setRehostProgress(null);
+    setHotlinkConfirmationRequired(false);
+    setActiveReviewTab('attributes');
     setSelectedOfferId(payload.selectedOffer?.externalVariantId || '');
     setAnswers({
       name: payload.seoSuggestedTitleFa || payload.titleFa,
-      description: payload.shortDescription,
+      description: payload.fullDescription || payload.shortDescription,
       status: 'active',
       availability: 'draft',
+      selectedOfferId: payload.selectedOffer?.externalVariantId,
       categoryMode: catPlan.matchedCategory
         ? 'existing'
         : canCreateCategory
@@ -351,6 +382,14 @@ export function SmartProductImportDialog({
     });
   }, [crawled, globalAttributes, previewCategoryAttributes, attrOverrides]);
 
+  const effectiveDirectApiUrl = useMemo(() => {
+    if (fallbackDirectApiUrl) return fallbackDirectApiUrl;
+    if (liveParsedUrl?.platform === 'digikala' && liveParsedUrl.externalProductId) {
+      return `https://api.digikala.com/v2/product/${liveParsedUrl.externalProductId}/`;
+    }
+    return undefined;
+  }, [fallbackDirectApiUrl, liveParsedUrl]);
+
   const handlePasteClipboard = async () => {
     try {
       const text = await navigator.clipboard.readText();
@@ -367,17 +406,29 @@ export function SmartProductImportDialog({
     }
     setIsCrawling(true);
     setFallbackDirectApiUrl(undefined);
+    setFallbackError(null);
+    setCrawlBlockingError(null);
     try {
       const result = await ProductImportService.crawlFromUrl(urlInput);
       initializeReviewFromPayload(result);
       toast.success('اطلاعات محصول با موفقیت استخراج و تحلیل شد.');
     } catch (err: unknown) {
       if (err instanceof ImportNetworkFallbackError) {
+        setFallbackError(err);
         setFallbackDirectApiUrl(err.directApiUrl);
         setShowManualFallback(true);
-        toast.warning('محدودیت CORS مرورگر شناسایی شد؛ بخش ورود کمکی فعال گردید.');
+        if (err.kind === 'upstream_blocked') {
+          toast.warning(
+            `دیجی‌کالا دسترسی سرور را مسدود کرد (HTTP ${err.statusCode ?? 502})؛ از ورود سریع ۳ ثانیه‌ای زیر استفاده کنید.`,
+          );
+        } else if (err.kind === 'backend_error') {
+          toast.warning('خطای سرور هنگام خزش لینک؛ جزئیات در بخش ورود دستی نمایش داده شد.');
+        } else {
+          toast.warning('واکشی خودکار با محدودیت شبکه مواجه شد؛ بخش ورود دستی فعال گردید.');
+        }
       } else {
         const msg = err instanceof Error ? err.message : 'خطا در واکشی اطلاعات از لینک واردشده';
+        setCrawlBlockingError(msg);
         toast.error(msg);
       }
     } finally {
@@ -385,13 +436,16 @@ export function SmartProductImportDialog({
     }
   };
 
-  const handleManualParse = () => {
-    if (!manualRawInput.trim()) {
+  const handleManualParse = (overrideText?: string) => {
+    const content = (overrideText ?? manualRawInput).trim();
+    if (!content) {
       toast.error('لطفاً متن JSON یا کد HTML صفحه محصول را وارد کنید.');
       return;
     }
     try {
-      const result = ProductImportService.parseManualInput(manualRawInput, urlInput);
+      const result = ProductImportService.parseManualInput(content, urlInput);
+      setFallbackError(null);
+      setCrawlBlockingError(null);
       initializeReviewFromPayload(result);
       toast.success('داده‌های محصول با موفقیت پردازش شد.');
     } catch (err: unknown) {
@@ -399,14 +453,130 @@ export function SmartProductImportDialog({
     }
   };
 
+  const handlePasteFromClipboardAndParse = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text || !text.trim()) {
+        toast.warning('کلیپ‌بورد خالی است؛ ابتدا در تب دیجی‌کالا کل متن را کپی (Ctrl+A سپس Ctrl+C) کنید.');
+        return;
+      }
+      setManualRawInput(text);
+      handleManualParse(text);
+    } catch {
+      toast.error('مرورگر اجازه خواندن خودکار کلیپ‌بورد را نداد؛ با Ctrl+V در کادر زیر بچسبانید و پردازش را بزنید.');
+    }
+  };
+
+  const handleOpenDigikalaJsonInNewTab = () => {
+    const targetUrl = effectiveDirectApiUrl || liveParsedUrl?.normalizedUrl;
+    if (!targetUrl) {
+      toast.error('ابتدا لینک معتبر محصول دیجی‌کالا را وارد کنید.');
+      return;
+    }
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCopyBookmarklet = async () => {
+    try {
+      await navigator.clipboard.writeText(DIGIKALA_BOOKMARKLET_CODE);
+      toast.success('کد بوکمارکلت در کلیپ‌بورد کپی شد؛ یک بوکمارک جدید بسازید و در فیلد URL جای‌گذاری کنید.');
+    } catch {
+      toast.info('کد بوکمارکلت را به صورت دستی از کادر انتخاب و کپی کنید.');
+    }
+  };
+
   const handleOfferChange = (offerId: string) => {
     setSelectedOfferId(offerId);
     const found = crawled?.offers.find((o) => o.externalVariantId === offerId);
-    if (found && found.sellingPriceIrt > 0) {
-      setAnswers((prev) => ({
-        ...prev,
-        sellingPrice: found.sellingPriceIrt,
+    setAnswers((prev) => ({
+      ...prev,
+      selectedOfferId: offerId,
+      sellingPrice: found ? found.sellingPriceIrt : prev.sellingPrice,
+    }));
+  };
+
+  const reviewImages = useMemo(() => {
+    if (!crawled) return [];
+    if (crawled.reviewImages && crawled.reviewImages.length > 0) {
+      return crawled.reviewImages;
+    }
+    return crawled.contentBlocks
+      .filter((b): b is typeof b & { image: string } => b.type === 'image' && Boolean(b.image))
+      .map((b, idx) => ({
+        id: b.id || `rev-img-${idx + 1}`,
+        url: b.image,
+        thumbnailUrl: b.image,
+        caption: b.caption,
+        source: 'review' as const,
       }));
+  }, [crawled]);
+
+  const activeTrackedImageUrls = useMemo(() => {
+    const gallery = answers.selectedImageUrls;
+    const rev = answers.includeContentBlocks ? reviewImages.map((img) => img.url) : [];
+    return Array.from(new Set([...gallery, ...rev]));
+  }, [answers.selectedImageUrls, answers.includeContentBlocks, reviewImages]);
+
+  const imageRehostStats = useMemo(() => {
+    let rehosted = 0;
+    let failed = 0;
+    let uploading = 0;
+    let pending = 0;
+    for (const url of activeTrackedImageUrls) {
+      if (!/^https?:\/\//i.test(url)) {
+        rehosted++;
+        continue;
+      }
+      const st = imageRehostMap[url]?.status ?? 'idle';
+      if (st === 'rehosted') rehosted++;
+      else if (st === 'failed') failed++;
+      else if (st === 'uploading') uploading++;
+      else pending++;
+    }
+    return { total: activeTrackedImageUrls.length, rehosted, failed, uploading, pending };
+  }, [activeTrackedImageUrls, imageRehostMap]);
+
+  const runBatchImageRehost = async (
+    targetUrls?: string[],
+  ): Promise<Record<string, ImageRehostResult>> => {
+    const urlsToProcess = Array.from(
+      new Set((targetUrls ?? activeTrackedImageUrls).filter((u) => Boolean(u && u.trim()))),
+    );
+    if (urlsToProcess.length === 0) return {};
+
+    setIsRehostingBatch(true);
+    setHotlinkConfirmationRequired(false);
+    setRehostProgress({ done: 0, total: urlsToProcess.length });
+    setImageRehostMap((prev) => {
+      const next = { ...prev };
+      for (const u of urlsToProcess) {
+        next[u] = { status: 'uploading', rehostedUrl: prev[u]?.rehostedUrl };
+      }
+      return next;
+    });
+
+    try {
+      const { byUrl } = await ProductImportService.ingestRemoteImagesBatch(
+        urlsToProcess,
+        'product',
+        {
+          onItemResolved: (res, done, total) => {
+            setRehostProgress({ done, total });
+            setImageRehostMap((prev) => ({
+              ...prev,
+              [res.sourceUrl]: {
+                status: res.rehosted ? 'rehosted' : 'failed',
+                rehostedUrl: res.rehosted ? res.url : undefined,
+                error: res.error,
+              },
+            }));
+          },
+        },
+      );
+      return byUrl;
+    } finally {
+      setIsRehostingBatch(false);
+      setRehostProgress(null);
     }
   };
 
@@ -501,7 +671,17 @@ export function SmartProductImportDialog({
     };
   }, [effectivePlannedAttributes]);
 
-  const handleExecuteProvisionAndTransfer = async () => {
+  const activeSelectedOffer = useMemo(() => {
+    if (!crawled) return null;
+    if (selectedOfferId) {
+      const hit = crawled.offers.find((o) => o.externalVariantId === selectedOfferId);
+      if (hit) return hit;
+    }
+    return crawled.selectedOffer;
+  }, [crawled, selectedOfferId]);
+
+  const handleExecuteProvisionAndTransfer = async (opts?: { allowExternalFallback?: boolean }) => {
+    const allowExternalFallback = opts?.allowExternalFallback === true;
     if (!crawled || !categoryPlan || !brandPlan) return;
 
     // Validate critical operator inputs upfront
@@ -526,11 +706,58 @@ export function SmartProductImportDialog({
       return;
     }
 
+    // Build pre-rehosted map and ensure no broken external hotlinks are saved silently
+    const resolvedRehostMap: Record<string, string> = {};
+    for (const [srcUrl, entry] of Object.entries(imageRehostMap)) {
+      if (entry.status === 'rehosted' && entry.rehostedUrl) {
+        resolvedRehostMap[srcUrl] = entry.rehostedUrl;
+      }
+    }
+
+    if (answers.rehostImagesToServer && activeTrackedImageUrls.length > 0 && !allowExternalFallback) {
+      const pendingOrFailed = activeTrackedImageUrls.filter(
+        (u) => /^https?:\/\//i.test(u) && !resolvedRehostMap[u],
+      );
+      if (pendingOrFailed.length > 0) {
+        const batchMap = await runBatchImageRehost(pendingOrFailed);
+        const stillFailed: string[] = [];
+        for (const u of pendingOrFailed) {
+          const itemRes = batchMap[u];
+          if (itemRes?.rehosted && itemRes.url) {
+            resolvedRehostMap[u] = itemRes.url;
+          } else {
+            stillFailed.push(u);
+          }
+        }
+        if (stillFailed.length > 0) {
+          setHotlinkConfirmationRequired(true);
+          setActiveReviewTab('images');
+          toast.warning(
+            `انتقال ${formatPersianNumber(stillFailed.length)} تصویر به سرور ناموفق بود. لطفاً دوباره تلاش کنید یا با تایید هشدار ادامه دهید.`,
+          );
+          return;
+        }
+      }
+    } else if (
+      !answers.rehostImagesToServer &&
+      !allowExternalFallback &&
+      activeTrackedImageUrls.some((u) => /^https?:\/\//i.test(u))
+    ) {
+      setHotlinkConfirmationRequired(true);
+      setActiveReviewTab('images');
+      toast.warning(
+        'گزینه ذخیره تصاویر در سرور غیرفعال است؛ برای جلوگیری از لینک خارجی خراب، انتقال را فعال یا ثبت با لینک خارجی را تایید کنید.',
+      );
+      return;
+    }
+
     // Auto-switch availability to 'available' if operator entered positive stock & left draft untouched
     const resolvedAnswers: OperatorImportAnswers = {
       ...answers,
+      selectedOfferId: selectedOfferId || answers.selectedOfferId,
       existingSupplierId: effectiveSupplierId,
       plannedAttributes: effectivePlannedAttributes,
+      rehostedImageMap: resolvedRehostMap,
       availability:
         answers.inputQuantity > 0 && answers.availability === 'draft'
           ? 'available'
@@ -561,7 +788,13 @@ export function SmartProductImportDialog({
         queryClient.invalidateQueries({ queryKey: ['tags'] }),
       ]);
 
-      toast.success('پیش‌نیازها ثبت شد و تمام ۷ مرحله فرم محصول تکمیل گردید.');
+      if (result.metadata.fallbackExternalImagesCount > 0) {
+        toast.warning(
+          `پیش‌نویس آماده شد، اما ${formatPersianNumber(result.metadata.fallbackExternalImagesCount)} تصویر هنوز با لینک خارجی ثبت شده است.`,
+        );
+      } else {
+        toast.success('پیش‌نیازها ثبت شد و تمام ۷ مرحله فرم محصول تکمیل گردید.');
+      }
       onImportReady(result);
       onOpenChange(false);
     } catch (err: unknown) {
@@ -718,7 +951,18 @@ export function SmartProductImportDialog({
                     </div>
                   )}
 
-                  {/* Collapsible Manual JSON / HTML Fallback */}
+                  {/* Blocking backend/permission error alert (e.g. 403 Permission Denied / 400 Invalid URL) */}
+                  {crawlBlockingError && (
+                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 flex items-start gap-2.5 text-xs text-destructive">
+                      <ShieldAlert className="h-4 w-4 shrink-0 mt-0.5" />
+                      <div className="space-y-1">
+                        <div className="font-semibold">خطای دسترسی یا اعتبارسنجی درخواست</div>
+                        <p className="leading-5 text-foreground/90">{crawlBlockingError}</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Collapsible Tier 3 Manual JSON / HTML Fallback */}
                   <Collapsible open={showManualFallback} onOpenChange={setShowManualFallback}>
                     <CollapsibleTrigger asChild>
                       <button
@@ -727,37 +971,137 @@ export function SmartProductImportDialog({
                       >
                         <FileCode2 className="h-3.5 w-3.5" />
                         {showManualFallback
-                          ? 'بستن بخش ورود دستی JSON / سورس صفحه'
-                          : 'ورود دستی JSON یا سورس HTML صفحه (ویژه زمان محدودیت شبکه یا CORS)'}
+                          ? 'بستن بخش ورود کمکی ۳ ثانیه‌ای (JSON / سورس صفحه)'
+                          : 'ورود کمکی سریع JSON یا سورس HTML صفحه (ویژه زمان مسدودسازی IP سرور یا CORS)'}
                       </button>
                     </CollapsibleTrigger>
                     <CollapsibleContent className="pt-3 space-y-3">
-                      <div className="rounded-lg border bg-muted/30 p-3 space-y-2.5 text-xs">
-                        {fallbackDirectApiUrl && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-md bg-amber-500/10 border border-amber-500/30">
-                            <span className="text-foreground">
-                              ۱. روی دکمه مقابل کلیک کنید، متن بازشده را کپی (Ctrl+A سپس Ctrl+C) و در کادر زیر قرار دهید:
-                            </span>
-                            <a
-                              href={fallbackDirectApiUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                            >
-                              باز کردن داده JSON محصول
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
+                      <div className="rounded-xl border border-amber-500/35 bg-muted/30 p-3.5 space-y-3 text-xs">
+                        {/* Structured Backend Diagnostic Banner */}
+                        {fallbackError && (
+                          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
+                                <AlertTriangle className="h-4 w-4 shrink-0" />
+                                {fallbackError.kind === 'upstream_blocked'
+                                  ? 'مسدودسازی درخواست سرور توسط دیجی‌کالا / فایروال'
+                                  : fallbackError.kind === 'backend_error'
+                                    ? 'گزارش خطای سرور خزش'
+                                    : 'محدودیت دریافت خودکار'}
+                              </span>
+                              {fallbackError.statusCode && (
+                                <Badge variant="outline" dir="ltr" className="font-mono text-[10px] border-amber-500/50">
+                                  HTTP {fallbackError.statusCode}
+                                </Badge>
+                              )}
+                            </div>
+                            <p className="text-foreground/90 leading-5">
+                              {fallbackError.backendMessage || fallbackError.message}
+                            </p>
+                            {fallbackError.backendDetails && (
+                              <p dir="ltr" className="text-[11px] font-mono text-muted-foreground bg-background/70 rounded px-2 py-1 break-all">
+                                {fallbackError.backendDetails}
+                              </p>
+                            )}
+                            {fallbackError.attemptedStrategies && fallbackError.attemptedStrategies.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                <span className="text-[11px] text-muted-foreground">استراتژی‌های آزمایش‌شده:</span>
+                                {fallbackError.attemptedStrategies.map((st) => (
+                                  <Badge key={st} variant="secondary" dir="ltr" className="font-mono text-[10px]">
+                                    {st}
+                                  </Badge>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
+
+                        {/* 1-Click 3-Second Residential IP Workflow */}
+                        <div className="rounded-lg border bg-background/80 p-3 space-y-2.5">
+                          <div className="font-semibold text-foreground flex items-center gap-1.5">
+                            <Sparkles className="h-3.5 w-3.5 text-primary" />
+                            واردسازی ۳ ثانیه‌ای از مرورگر شما (IP خانگی/دفتر ایران)
+                          </div>
+                          <p className="text-[11px] text-muted-foreground leading-5">
+                            ۱. دکمه «باز کردن JSON دیجی‌کالا در تب جدید» را بزنید، در تب بازشده کل متن را کپی کنید (Ctrl+A سپس Ctrl+C)، و ۲. اینجا دکمه «چسباندن از کلیپ‌بورد و پردازش» را بزنید:
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="default"
+                              onClick={handleOpenDigikalaJsonInNewTab}
+                              disabled={!effectiveDirectApiUrl && !liveParsedUrl?.normalizedUrl}
+                              className="gap-1.5"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              {effectiveDirectApiUrl
+                                ? 'باز کردن JSON دیجی‌کالا در تب جدید'
+                                : 'باز کردن صفحه محصول در تب جدید'}
+                            </Button>
+
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              onClick={handlePasteFromClipboardAndParse}
+                              className="gap-1.5 border border-primary/30"
+                            >
+                              <ClipboardPaste className="h-3.5 w-3.5 text-primary" />
+                              چسباندن از کلیپ‌بورد و پردازش خودکار
+                            </Button>
+                          </div>
+                        </div>
+
+                        {/* Optional Bookmarklet Helper */}
+                        <Collapsible open={showBookmarkletHelp} onOpenChange={setShowBookmarkletHelp}>
+                          <CollapsibleTrigger asChild>
+                            <button
+                              type="button"
+                              className="inline-flex items-center gap-1.5 text-[11px] text-primary hover:underline"
+                            >
+                              <Bookmark className="h-3 w-3" />
+                              {showBookmarkletHelp
+                                ? 'بستن راهنمای بوکمارکلت ۱-کلیکی'
+                                : 'راهنمای بوکمارکلت اختیاری (کپی خودکار بدون Ctrl+A روی صفحه دیجی‌کالا)'}
+                            </button>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent className="pt-2">
+                            <div className="rounded-md border border-dashed bg-background p-2.5 space-y-2 text-[11px]">
+                              <p className="text-muted-foreground leading-5">
+                                این کد را به عنوان URL یک بوکمارک در نوار مرورگر ذخیره کنید؛ هر زمان در صفحه محصول دیجی‌کالا یا تب JSON روی آن کلیک کنید، کل داده محصول یا <code dir="ltr">__NEXT_DATA__</code> خودکار کپی می‌شود:
+                              </p>
+                              <div className="flex items-center gap-2">
+                                <code
+                                  dir="ltr"
+                                  className="flex-1 block truncate rounded bg-muted px-2 py-1 font-mono text-[10px]"
+                                >
+                                  {DIGIKALA_BOOKMARKLET_CODE}
+                                </code>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={handleCopyBookmarklet}
+                                  className="h-7 px-2 text-[11px] gap-1 shrink-0"
+                                >
+                                  <Copy className="h-3 w-3" />
+                                  کپی کد بوکمارکلت
+                                </Button>
+                              </div>
+                            </div>
+                          </CollapsibleContent>
+                        </Collapsible>
+
                         <Textarea
                           dir="ltr"
                           value={manualRawInput}
                           onChange={(e) => setManualRawInput(e.target.value)}
-                          placeholder='{"status":200,"data":{"product":{...}}} یا کد سورس HTML صفحه محصول...'
-                          className="min-h-[110px] font-mono text-xs"
+                          placeholder='{"status":200,"data":{"product":{...}}} یا JSON مربوط به __NEXT_DATA__ یا کد سورس HTML صفحه محصول...'
+                          className="min-h-[110px] font-mono text-xs bg-background"
                         />
                         <div className="flex justify-end">
-                          <Button type="button" variant="outline" size="sm" onClick={handleManualParse}>
+                          <Button type="button" variant="outline" size="sm" onClick={() => handleManualParse()}>
                             پردازش متن جای‌گذاری‌شده
                           </Button>
                         </div>
@@ -819,7 +1163,10 @@ export function SmartProductImportDialog({
                       <div className="w-24 h-24 rounded-xl border bg-muted/30 overflow-hidden shrink-0 flex items-center justify-center self-center md:self-start">
                         {answers.coverImageUrl ? (
                           <img
-                            src={answers.coverImageUrl}
+                            src={resolveImageUrl(
+                              imageRehostMap[answers.coverImageUrl]?.rehostedUrl ||
+                                answers.coverImageUrl,
+                            )}
                             alt={answers.name}
                             className="w-full h-full object-contain"
                           />
@@ -837,8 +1184,13 @@ export function SmartProductImportDialog({
                             </Badge>
                           )}
                           <Badge variant="outline" className="text-[10px]">
-                            {formatPersianNumber(crawled.images.length)} تصویر
+                            {formatPersianNumber(crawled.images.length)} تصویر گالری
                           </Badge>
+                          {reviewImages.length > 0 && (
+                            <Badge variant="outline" className="text-[10px]">
+                              {formatPersianNumber(reviewImages.length)} تصویر نقد
+                            </Badge>
+                          )}
                           <Badge variant="outline" className="text-[10px]">
                             {formatPersianNumber(crawled.specifications.length)} مشخصه فنی
                           </Badge>
@@ -935,12 +1287,73 @@ export function SmartProductImportDialog({
                       </div>
                     </div>
 
+                    {/* Selected Variant Details & IRR -> IRT Currency Conversion */}
+                    {activeSelectedOffer && (
+                      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-[11px]">
+                        <span className="font-semibold text-muted-foreground">مشخصات تنوع انتخابی:</span>
+                        {activeSelectedOffer.colorName && (
+                          <Badge variant="secondary" className="gap-1.5 text-[11px]">
+                            {activeSelectedOffer.colorHex && (
+                              <span
+                                className="h-3 w-3 rounded-full border shrink-0"
+                                style={{ backgroundColor: activeSelectedOffer.colorHex }}
+                              />
+                            )}
+                            رنگ: {activeSelectedOffer.colorName}
+                          </Badge>
+                        )}
+                        {activeSelectedOffer.warrantyName && (
+                          <Badge variant="outline" className="text-[11px]">
+                            {activeSelectedOffer.warrantyName}
+                          </Badge>
+                        )}
+                        {activeSelectedOffer.sku && (
+                          <Badge variant="outline" dir="ltr" className="font-mono text-[10px]">
+                            SKU: {activeSelectedOffer.sku}
+                          </Badge>
+                        )}
+                        {activeSelectedOffer.sellingPriceIrr && activeSelectedOffer.sellingPriceIrr > 0 ? (
+                          <Badge variant="outline" className="text-[11px] border-emerald-500/40 text-emerald-700 dark:text-emerald-400">
+                            تبدیل قیمت: {formatPrice(activeSelectedOffer.sellingPriceIrr, 'ریال (IRR)')} ←{' '}
+                            {formatPrice(activeSelectedOffer.sellingPriceIrt, 'تومان (IRT)')}
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="text-[11px]">
+                            واحد قیمت: تومان (IRT)
+                          </Badge>
+                        )}
+                      </div>
+                    )}
+
                     <div className="space-y-1.5">
-                      <Label className="text-xs text-muted-foreground">توضیحات خلاصه و متا (تب ۱)</Label>
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="text-xs text-muted-foreground">
+                          توضیحات کامل و معرفی محصول (تب ۱)
+                        </Label>
+                        {crawled.shortDescription !== crawled.fullDescription && crawled.shortDescription && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAnswers((p) => ({
+                                ...p,
+                                description:
+                                  p.description === crawled.fullDescription
+                                    ? crawled.shortDescription
+                                    : crawled.fullDescription,
+                              }))
+                            }
+                            className="text-[11px] text-primary hover:underline"
+                          >
+                            {answers.description === crawled.fullDescription
+                              ? 'استفاده از خلاصه کوتاه'
+                              : 'بازگردانی توضیحات کامل'}
+                          </button>
+                        )}
+                      </div>
                       <Textarea
                         value={answers.description}
                         onChange={(e) => setAnswers((p) => ({ ...p, description: e.target.value }))}
-                        className="min-h-[72px] text-xs leading-6"
+                        className="min-h-[88px] text-xs leading-6"
                       />
                     </div>
                   </CardContent>
@@ -1303,11 +1716,11 @@ export function SmartProductImportDialog({
                       </div>
 
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-xs font-medium">قیمت فروش ما</Label>
-                          {crawled.referencePriceIrt > 0 && (
+                        <div className="flex items-center justify-between gap-1">
+                          <Label className="text-xs font-medium">قیمت فروش ما (تومان / IRT)</Label>
+                          {activeSelectedOffer && activeSelectedOffer.sellingPriceIrt > 0 && (
                             <span className="text-[10px] text-muted-foreground">
-                              مرجع: {formatPrice(crawled.referencePriceIrt, 'تومان')}
+                              مرجع: {formatPrice(activeSelectedOffer.sellingPriceIrt, 'تومان (IRT)')}
                             </span>
                           )}
                         </div>
@@ -1315,7 +1728,7 @@ export function SmartProductImportDialog({
                           value={answers.sellingPrice}
                           onChange={(val) => setAnswers((p) => ({ ...p, sellingPrice: val || 0 }))}
                           placeholder="0"
-                          suffix="تومان"
+                          suffix="تومان (IRT)"
                         />
                       </div>
                     </div>
@@ -1427,8 +1840,8 @@ export function SmartProductImportDialog({
                   </CardContent>
                 </Card>
 
-                {/* 4. Deep Review Tabs: Attributes (Key + Value), Gallery Images, Variants, Content & Dimensions */}
-                <Tabs defaultValue="attributes" dir="rtl" className="w-full">
+                {/* 4. Deep Review Tabs: Attributes (Key + Value), Gallery & Review Images, Variants, Content & Dimensions */}
+                <Tabs value={activeReviewTab} onValueChange={setActiveReviewTab} dir="rtl" className="w-full">
                   <TabsList className="grid grid-cols-2 sm:grid-cols-4 h-auto p-1 bg-muted/50">
                     <TabsTrigger value="attributes" className="py-2 text-xs gap-1.5">
                       <Layers className="h-3.5 w-3.5" />
@@ -1436,7 +1849,11 @@ export function SmartProductImportDialog({
                     </TabsTrigger>
                     <TabsTrigger value="images" className="py-2 text-xs gap-1.5">
                       <ImageIcon className="h-3.5 w-3.5" />
-                      گالری تصاویر ({formatPersianNumber(answers.selectedImageUrls.length)}/{formatPersianNumber(MAX_GALLERY_IMAGES)})
+                      تصاویر ({formatPersianNumber(answers.selectedImageUrls.length)}/{formatPersianNumber(MAX_GALLERY_IMAGES)}
+                      {reviewImages.length > 0 ? ` + ${formatPersianNumber(reviewImages.length)}` : ''})
+                      {imageRehostStats.failed > 0 && (
+                        <span className="h-2 w-2 rounded-full bg-destructive shrink-0" />
+                      )}
                     </TabsTrigger>
                     <TabsTrigger value="variants" className="py-2 text-xs gap-1.5">
                       <Palette className="h-3.5 w-3.5" />
@@ -1609,85 +2026,312 @@ export function SmartProductImportDialog({
                     </Card>
                   </TabsContent>
 
-                  {/* Tab B: Images Picker */}
+                  {/* Tab B: Gallery & Review Images Picker + Batch Re-Hosting Progress UI */}
                   <TabsContent value="images" className="mt-3">
                     <Card className="shadow-none">
-                      <CardHeader className="py-3 px-4 border-b flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-                        <div>
-                          <CardTitle className="text-sm">
-                            انتخاب تصاویر گالری و تصویر اصلی (حداکثر ۵ تصویر)
-                          </CardTitle>
-                          <CardDescription className="text-[11px] mt-0.5">
-                            روی تصویر کلیک کنید تا انتخاب/لغو شود؛ با دکمه ستاره، تصویر اصلی (کاور) را تعیین کنید.
-                          </CardDescription>
+                      <CardHeader className="py-3 px-4 border-b space-y-2.5">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                          <div>
+                            <CardTitle className="text-sm">
+                              تصاویر گالری (حداکثر ۵) و تصاویر نقد تخصصی + انتقال به سرور
+                            </CardTitle>
+                            <CardDescription className="text-[11px] mt-0.5">
+                              روی تصویر گالری کلیک کنید تا انتخاب/لغو شود؛ برای پیشگیری از شکستن لینک‌های دیجی‌کالا، تصاویر به WebP روی سرور منتقل می‌شوند.
+                            </CardDescription>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Switch
+                              id="rehost-webp"
+                              checked={answers.rehostImagesToServer}
+                              onCheckedChange={(c) => {
+                                setHotlinkConfirmationRequired(false);
+                                setAnswers((p) => ({ ...p, rehostImagesToServer: c }));
+                              }}
+                            />
+                            <Label htmlFor="rehost-webp" className="text-xs cursor-pointer">
+                              ذخیره WebP در سرور ما
+                            </Label>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Switch
-                            id="rehost-webp"
-                            checked={answers.rehostImagesToServer}
-                            onCheckedChange={(c) =>
-                              setAnswers((p) => ({ ...p, rehostImagesToServer: c }))
-                            }
-                          />
-                          <Label htmlFor="rehost-webp" className="text-xs cursor-pointer">
-                            تبدیل به WebP و آپلود در سرور ما
-                          </Label>
+
+                        {/* Batch re-host toolbar + status counters */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t">
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                            <Badge variant="secondary" className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                              ذخیره‌شده در سرور: {formatPersianNumber(imageRehostStats.rehosted)}
+                            </Badge>
+                            {imageRehostStats.failed > 0 && (
+                              <Badge variant="destructive">
+                                ناموفق: {formatPersianNumber(imageRehostStats.failed)}
+                              </Badge>
+                            )}
+                            {imageRehostStats.pending > 0 && (
+                              <Badge variant="outline">
+                                در انتظار انتقال: {formatPersianNumber(imageRehostStats.pending)}
+                              </Badge>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            {imageRehostStats.failed > 0 && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="destructive"
+                                className="h-7 text-[11px] gap-1"
+                                disabled={isRehostingBatch}
+                                onClick={() =>
+                                  runBatchImageRehost(
+                                    activeTrackedImageUrls.filter(
+                                      (u) => imageRehostMap[u]?.status === 'failed',
+                                    ),
+                                  )
+                                }
+                              >
+                                <RefreshCw className={cn('h-3 w-3', isRehostingBatch && 'animate-spin')} />
+                                تلاش مجدد ناموفق‌ها
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 text-[11px] gap-1.5 border-primary/40 text-primary"
+                              disabled={isRehostingBatch || !answers.rehostImagesToServer || activeTrackedImageUrls.length === 0}
+                              onClick={() => runBatchImageRehost()}
+                            >
+                              {isRehostingBatch ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <UploadCloud className="h-3.5 w-3.5" />
+                              )}
+                              انتقال یکجای تصاویر به سرور
+                            </Button>
+                          </div>
                         </div>
-                      </CardHeader>
-                      <CardContent className="p-4">
-                        {crawled.images.length === 0 ? (
-                          <p className="text-center py-6 text-xs text-muted-foreground">
-                            تصویری در صفحه منبع یافت نشد.
-                          </p>
-                        ) : (
-                          <div className="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-6 gap-3">
-                            {crawled.images.map((img) => {
-                              const isSelected = answers.selectedImageUrls.includes(img.url);
-                              const isCover = answers.coverImageUrl === img.url && isSelected;
-                              return (
-                                <div
-                                  key={img.id}
-                                  onClick={() => toggleGalleryImage(img.url)}
-                                  className={cn(
-                                    'relative group aspect-square rounded-xl border-2 overflow-hidden cursor-pointer transition-all bg-muted/20',
-                                    isCover
-                                      ? 'border-primary ring-2 ring-primary/30'
-                                      : isSelected
-                                        ? 'border-emerald-500/80'
-                                        : 'border-border opacity-60 hover:opacity-100',
-                                  )}
-                                >
-                                  <img
-                                    src={img.thumbnailUrl || img.url}
-                                    alt=""
-                                    className="w-full h-full object-contain p-1"
-                                  />
-                                  {isSelected && (
-                                    <span className="absolute top-1.5 left-1.5 h-5 w-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow">
-                                      <Check className="h-3 w-3" />
-                                    </span>
-                                  )}
-                                  {isSelected && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setAnswers((p) => ({ ...p, coverImageUrl: img.url }));
-                                      }}
-                                      className={cn(
-                                        'absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] flex items-center gap-0.5 shadow',
-                                        isCover
-                                          ? 'bg-primary text-primary-foreground'
-                                          : 'bg-background/90 text-foreground hover:bg-primary hover:text-primary-foreground',
-                                      )}
-                                    >
-                                      <Star className={cn('h-2.5 w-2.5', isCover && 'fill-current')} />
-                                      {isCover ? 'اصلی' : 'انتخاب اصلی'}
-                                    </button>
-                                  )}
+
+                        {rehostProgress && (
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between text-[11px] text-primary">
+                              <span>
+                                در حال انتقال تصاویر گالری و نقد به سرور ({formatPersianNumber(rehostProgress.done)} از{' '}
+                                {formatPersianNumber(rehostProgress.total)})...
+                              </span>
+                              <span className="tabular-nums">
+                                {formatPersianNumber(
+                                  Math.round((rehostProgress.done / Math.max(1, rehostProgress.total)) * 100),
+                                )}%
+                              </span>
+                            </div>
+                            <Progress
+                              value={Math.round((rehostProgress.done / Math.max(1, rehostProgress.total)) * 100)}
+                              className="h-1.5"
+                            />
+                          </div>
+                        )}
+
+                        {/* Hotlink warning banner — never silently save broken external hotlinks */}
+                        {(hotlinkConfirmationRequired || imageRehostStats.failed > 0 || !answers.rehostImagesToServer) &&
+                          activeTrackedImageUrls.some((u) => /^https?:\/\//i.test(u)) && (
+                            <div className="rounded-lg border border-amber-500/50 bg-amber-500/10 p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                              <div className="flex items-start gap-2">
+                                <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                                <div className="space-y-0.5">
+                                  <div className="font-semibold text-amber-800 dark:text-amber-300">
+                                    {imageRehostStats.failed > 0
+                                      ? `انتقال ${formatPersianNumber(imageRehostStats.failed)} تصویر به سرور با خطا مواجه شد`
+                                      : 'تصاویر فعلاً به لینک خارجی دیجی‌کالا اشاره دارند'}
+                                  </div>
+                                  <p className="text-muted-foreground leading-4">
+                                    ذخیره لینک خارجی ممکن است به دلیل محدودیت Hotlink یا حذف فایل در مبدا باعث نمایش‌ندادن تصویر در فروشگاه شود.
+                                  </p>
                                 </div>
-                              );
-                            })}
+                              </div>
+                              {hotlinkConfirmationRequired && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-7 text-[11px] shrink-0 border-amber-600/50 text-amber-800 dark:text-amber-300"
+                                  onClick={() => handleExecuteProvisionAndTransfer({ allowExternalFallback: true })}
+                                >
+                                  تایید هشدار و ادامه با لینک خارجی
+                                </Button>
+                              )}
+                            </div>
+                          )}
+                      </CardHeader>
+
+                      <CardContent className="p-4 space-y-5">
+                        {/* Gallery Images */}
+                        <div className="space-y-2">
+                          <div className="text-xs font-semibold flex items-center justify-between">
+                            <span>تصاویر گالری محصول ({formatPersianNumber(crawled.images.length)})</span>
+                            <span className="text-[11px] font-normal text-muted-foreground">
+                              انتخاب‌شده: {formatPersianNumber(answers.selectedImageUrls.length)} / {formatPersianNumber(MAX_GALLERY_IMAGES)}
+                            </span>
+                          </div>
+                          {crawled.images.length === 0 ? (
+                            <p className="text-center py-6 text-xs text-muted-foreground">
+                              تصویری در گالری صفحه منبع یافت نشد.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3">
+                              {crawled.images.map((img) => {
+                                const isSelected = answers.selectedImageUrls.includes(img.url);
+                                const isCover = answers.coverImageUrl === img.url && isSelected;
+                                const st = imageRehostMap[img.url];
+                                return (
+                                  <div
+                                    key={img.id}
+                                    onClick={() => toggleGalleryImage(img.url)}
+                                    className={cn(
+                                      'relative group rounded-xl border-2 overflow-hidden cursor-pointer transition-all bg-muted/20 flex flex-col',
+                                      isCover
+                                        ? 'border-primary ring-2 ring-primary/30'
+                                        : isSelected
+                                          ? 'border-emerald-500/80'
+                                          : 'border-border opacity-60 hover:opacity-100',
+                                    )}
+                                  >
+                                    <div className="relative aspect-square w-full">
+                                      <img
+                                        src={resolveImageUrl(st?.rehostedUrl || img.thumbnailUrl || img.url)}
+                                        alt=""
+                                        className="w-full h-full object-contain p-1"
+                                      />
+                                      {isSelected && (
+                                        <span className="absolute top-1.5 left-1.5 h-5 w-5 rounded-full bg-emerald-600 text-white flex items-center justify-center shadow">
+                                          <Check className="h-3 w-3" />
+                                        </span>
+                                      )}
+                                      {isSelected && (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setAnswers((p) => ({ ...p, coverImageUrl: img.url }));
+                                          }}
+                                          className={cn(
+                                            'absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded-full text-[10px] flex items-center gap-0.5 shadow',
+                                            isCover
+                                              ? 'bg-primary text-primary-foreground'
+                                              : 'bg-background/90 text-foreground hover:bg-primary hover:text-primary-foreground',
+                                          )}
+                                        >
+                                          <Star className={cn('h-2.5 w-2.5', isCover && 'fill-current')} />
+                                          {isCover ? 'اصلی' : 'انتخاب اصلی'}
+                                        </button>
+                                      )}
+                                    </div>
+
+                                    {isSelected && answers.rehostImagesToServer && (
+                                      <div
+                                        className="px-2 py-1 border-t bg-background/90 flex items-center justify-between gap-1 text-[10px]"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        {st?.status === 'rehosted' ? (
+                                          <span className="text-emerald-600 font-medium truncate">
+                                            ✓ ذخیره در سرور
+                                          </span>
+                                        ) : st?.status === 'uploading' ? (
+                                          <span className="text-primary flex items-center gap-1">
+                                            <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                            در حال انتقال...
+                                          </span>
+                                        ) : st?.status === 'failed' ? (
+                                          <>
+                                            <span className="text-destructive truncate" title={st.error}>
+                                              خطا در انتقال
+                                            </span>
+                                            <button
+                                              type="button"
+                                              onClick={() => runBatchImageRehost([img.url])}
+                                              className="inline-flex items-center gap-0.5 text-primary hover:underline shrink-0 font-medium"
+                                            >
+                                              <RefreshCw className="h-2.5 w-2.5" />
+                                              تلاش مجدد
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <span className="text-muted-foreground">آماده انتقال</span>
+                                        )}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Expert Review Images */}
+                        {reviewImages.length > 0 && (
+                          <div className="space-y-2 pt-3 border-t">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold">
+                                تصاویر بخش نقد و بررسی تخصصی ({formatPersianNumber(reviewImages.length)})
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {answers.includeContentBlocks
+                                  ? 'همراه با بلوک‌های معرفی به سرور منتقل می‌شوند'
+                                  : 'انتقال بلوک‌های معرفی غیرفعال است'}
+                              </span>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-3">
+                              {reviewImages.map((img) => {
+                                const st = imageRehostMap[img.url];
+                                return (
+                                  <div
+                                    key={img.id}
+                                    className="rounded-xl border overflow-hidden bg-muted/15 flex flex-col"
+                                  >
+                                    <div className="relative aspect-video w-full bg-muted/20">
+                                      <img
+                                        src={resolveImageUrl(st?.rehostedUrl || img.thumbnailUrl || img.url)}
+                                        alt={img.caption || ''}
+                                        className="w-full h-full object-contain p-1"
+                                      />
+                                    </div>
+                                    <div className="px-2 py-1.5 border-t bg-background text-[10px] space-y-1">
+                                      {img.caption && (
+                                        <div className="truncate text-muted-foreground" title={img.caption}>
+                                          {img.caption}
+                                        </div>
+                                      )}
+                                      {answers.rehostImagesToServer && answers.includeContentBlocks && (
+                                        <div className="flex items-center justify-between gap-1">
+                                          {st?.status === 'rehosted' ? (
+                                            <span className="text-emerald-600 font-medium">✓ ذخیره در سرور</span>
+                                          ) : st?.status === 'uploading' ? (
+                                            <span className="text-primary flex items-center gap-1">
+                                              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                              انتقال...
+                                            </span>
+                                          ) : st?.status === 'failed' ? (
+                                            <>
+                                              <span className="text-destructive truncate" title={st.error}>
+                                                ناموفق
+                                              </span>
+                                              <button
+                                                type="button"
+                                                onClick={() => runBatchImageRehost([img.url])}
+                                                className="inline-flex items-center gap-0.5 text-primary hover:underline font-medium shrink-0"
+                                              >
+                                                <RefreshCw className="h-2.5 w-2.5" />
+                                                تلاش مجدد
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <span className="text-muted-foreground">آماده انتقال</span>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
                           </div>
                         )}
                       </CardContent>
@@ -1922,7 +2566,8 @@ export function SmartProductImportDialog({
                 </Button>
                 <Button
                   type="button"
-                  onClick={handleExecuteProvisionAndTransfer}
+                  onClick={() => handleExecuteProvisionAndTransfer()}
+                  disabled={isRehostingBatch}
                   className="gap-2 px-5"
                 >
                   <PackagePlus className="h-4 w-4" />
