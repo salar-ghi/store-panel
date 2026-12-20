@@ -7,7 +7,7 @@ import {
   PaymentSplit,
   PaymentStatus,
 } from '@/types/payment';
-import { OrderItem, computeOrderTotals } from '@/types/order';
+import { OrderChannel, OrderItem, computeOrderTotals } from '@/types/order';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -25,29 +25,42 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui/tabs';
-import { Plus, Trash2, Wallet, AlertCircle, CheckCircle2, Ticket, X } from 'lucide-react';
+import { Plus, Trash2, Wallet, AlertCircle, CheckCircle2, Ticket, X, Loader2, RefreshCw } from 'lucide-react';
 import { PriceInput } from '@/components/ui/price-input';
 import { PersianDatePicker } from '@/components/ui/persian-datepicker';
 import { formatPrice } from '@/lib/format';
 import { PromotionService } from '@/services/promotion-service';
-import { evaluateDiscount, DiscountScopeLabels } from '@/lib/discount-eval';
-import type { Discount } from '@/types/promotion';
+import { evaluateDiscount } from '@/lib/discount-eval';
+import { notifyApiError } from '@/lib/notify-error';
 import { toast } from 'sonner';
+
+interface ServerAppliedDiscount {
+  code: string;
+  amount: number;
+  payableTotal?: number;
+  qualifiedItemIds: string[];
+  contextKey: string;
+}
 
 interface PaymentPanelProps {
   subtotal: number;
   discount: OrderDiscount;
   onDiscountChange: (d: OrderDiscount) => void;
+  discountCode?: string;
+  onDiscountCodeChange?: (code: string) => void;
+  onServerDiscountApplied?: (info: { code: string; amount: number; qualifiedItemIds: string[] } | null) => void;
   vatRate?: number;
   onVatRateChange?: (r: number) => void;
   shippingAmount?: number;
   onShippingAmountChange?: (s: number) => void;
   payments: PaymentSplit[];
   onPaymentsChange: (p: PaymentSplit[]) => void;
-  /** Context needed to validate promotion codes against their scope. */
+  /** Context needed to validate promotion codes against the server rule engine. */
   items?: OrderItem[];
   customerId?: string;
   customerRoleIds?: string[];
+  branchId?: string;
+  channel?: OrderChannel;
 }
 
 function parseIsoDateLocal(value?: string): Date | undefined {
@@ -99,6 +112,9 @@ export function PaymentPanel({
   subtotal,
   discount,
   onDiscountChange,
+  discountCode,
+  onDiscountCodeChange,
+  onServerDiscountApplied,
   vatRate = 0,
   onVatRateChange,
   shippingAmount = 0,
@@ -108,7 +124,22 @@ export function PaymentPanel({
   items = [],
   customerId,
   customerRoleIds = [],
+  branchId,
+  channel,
 }: PaymentPanelProps) {
+  const apiChannel: 'online' | 'pos' = channel === 'online' ? 'online' : 'pos';
+  const contextKey = useMemo(
+    () =>
+      JSON.stringify({
+        subtotal,
+        customerId: customerId ?? '',
+        branchId: branchId ?? '',
+        channel: apiChannel,
+        items: items.map((i) => `${i.id}:${i.productId}:${i.quantity}:${i.totalPrice}`),
+      }),
+    [subtotal, customerId, branchId, apiChannel, items],
+  );
+
   const discountAmount = computeDiscountAmount(subtotal, discount);
   const { vatAmount, shippingAmount: normalizedShipping, finalTotal } = computeOrderTotals({
     subtotal,
@@ -124,9 +155,10 @@ export function PaymentPanel({
     [finalTotal, payments],
   );
 
-  // --- Promotion code apply ---
-  const [couponInput, setCouponInput] = useState('');
-  const [appliedCoupon, setAppliedCoupon] = useState<Discount | null>(null);
+  // --- Server-verified promo code apply (client eval used only as preview hint) ---
+  const [couponInput, setCouponInput] = useState(discountCode ?? '');
+  const [isCalculating, setIsCalculating] = useState(false);
+  const [appliedServer, setAppliedServer] = useState<ServerAppliedDiscount | null>(null);
 
   const { data: discounts = [] } = useQuery({
     queryKey: ['discounts'],
@@ -134,35 +166,106 @@ export function PaymentPanel({
     staleTime: 60 * 1000,
   });
 
-  const applyCoupon = () => {
+  const previewHint = useMemo(() => {
     const code = couponInput.trim();
-    if (!code) return;
-    const d = discounts.find((x) => x.code.toLowerCase() === code.toLowerCase());
-    if (!d) {
-      toast.error('کد تخفیف نامعتبر است');
-      return;
-    }
-    const res = evaluateDiscount(d, {
+    if (!code || appliedServer?.code.toLowerCase() === code.toLowerCase()) return null;
+    const match = discounts.find((x) => x.code.toLowerCase() === code.toLowerCase());
+    if (!match) return null;
+    return evaluateDiscount(match, {
       items,
       subtotal,
       customerId,
       customerRoleIds,
+      branchId,
+      channel: apiChannel,
     });
-    if (!res.eligible) {
-      toast.error(res.reason ?? 'این کد تخفیف قابل اعمال نیست');
-      return;
+  }, [couponInput, discounts, items, subtotal, customerId, customerRoleIds, branchId, apiChannel, appliedServer]);
+
+  const isCalculationStale = Boolean(appliedServer && appliedServer.contextKey !== contextKey);
+
+  const qualifiedItems = useMemo(() => {
+    if (!appliedServer || appliedServer.qualifiedItemIds.length === 0) return [];
+    const idSet = new Set(appliedServer.qualifiedItemIds);
+    return items.filter((item) => idSet.has(item.id));
+  }, [appliedServer, items]);
+
+  const applyCoupon = async (overrideCode?: string) => {
+    const code = (overrideCode ?? couponInput).trim();
+    if (!code) return;
+    setIsCalculating(true);
+    try {
+      const res = await PromotionService.calculateDiscount({
+        code,
+        customerId,
+        customerRoleIds: customerRoleIds.length > 0 ? customerRoleIds : undefined,
+        branchId: branchId || undefined,
+        channel: apiChannel,
+        subtotal,
+        items: items.map((item) => ({
+          itemId: item.id,
+          productId: item.productId,
+          categoryId: item.categoryId,
+          brandId: item.brandId,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          totalPrice: item.totalPrice,
+        })),
+      });
+
+      const isEligible = Boolean(
+        res.valid ?? res.eligible ?? (typeof res.discountAmount === 'number' && res.discountAmount > 0),
+      );
+
+      if (!isEligible || (res.discountAmount ?? 0) <= 0) {
+        setAppliedServer(null);
+        onDiscountCodeChange?.('');
+        onServerDiscountApplied?.(null);
+        toast.error(res.message || res.reason || 'کد تخفیف برای این سفارش واجد شرایط نیست');
+        return;
+      }
+
+      const resolvedQualifiedIds =
+        res.qualifiedItemIds ??
+        res.matchedItemIds ??
+        (res.qualifiedProductIds && res.qualifiedProductIds.length > 0
+          ? items.filter((i) => res.qualifiedProductIds!.includes(i.productId)).map((i) => i.id)
+          : items.map((i) => i.id));
+
+      const finalCode = res.code || code;
+      const serverAmount = Math.round(res.discountAmount);
+      setCouponInput(finalCode);
+      setAppliedServer({
+        code: finalCode,
+        amount: serverAmount,
+        payableTotal: res.payableTotal,
+        qualifiedItemIds: resolvedQualifiedIds,
+        contextKey,
+      });
+      // Server response is the single source of truth for the applied discount amount.
+      onDiscountChange({ type: 'amount', value: serverAmount });
+      onDiscountCodeChange?.(finalCode);
+      onServerDiscountApplied?.({
+        code: finalCode,
+        amount: serverAmount,
+        qualifiedItemIds: resolvedQualifiedIds,
+      });
+      toast.success(`کد «${finalCode}» توسط سرور تایید شد — ${formatPrice(serverAmount)} تخفیف`);
+    } catch (err) {
+      setAppliedServer(null);
+      onDiscountCodeChange?.('');
+      onServerDiscountApplied?.(null);
+      notifyApiError(err, 'خطا در محاسبه و اعتبارسنجی کد تخفیف');
+    } finally {
+      setIsCalculating(false);
     }
-    setAppliedCoupon(d);
-    // Apply as a fixed-amount discount so the computed value is preserved
-    // (percent + scope makes it a variable calculation, so we lock in the toman amount).
-    onDiscountChange({ type: 'amount', value: res.amount });
-    toast.success(`کد «${d.code}» اعمال شد — ${formatPrice(res.amount)} تخفیف`);
   };
 
   const clearCoupon = () => {
-    setAppliedCoupon(null);
+    setAppliedServer(null);
     setCouponInput('');
     onDiscountChange({ type: 'percent', value: 0 });
+    onDiscountCodeChange?.('');
+    onServerDiscountApplied?.(null);
   };
 
   const addSplit = (preset?: Partial<PaymentSplit>) => {
@@ -188,59 +291,120 @@ export function PaymentPanel({
 
   return (
     <div className="space-y-4">
-      {/* --- Coupon code --- */}
+      {/* --- Server-Verified Promo Code --- */}
       <Card className="space-y-3 p-4">
-        <div className="flex items-center gap-2">
-          <Ticket className="h-4 w-4 text-primary" />
-          <p className="text-sm font-semibold">کد تخفیف</p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Ticket className="h-4 w-4 text-primary" />
+            <p className="text-sm font-semibold">کد تخفیف (محاسبه و تایید سمت سرور)</p>
+          </div>
+          <Badge variant="outline" className="text-[11px]">
+            کانال: {apiChannel === 'online' ? 'آنلاین' : 'حضوری (POS)'}
+          </Badge>
         </div>
-        {appliedCoupon ? (
-          <div className="flex items-center justify-between rounded-lg border border-success/40 bg-success/10 p-3">
-            <div className="space-y-0.5">
-              <div className="flex items-center gap-2">
-                <Badge className="bg-success text-success-foreground">
-                  {appliedCoupon.code}
-                </Badge>
-                <span className="text-xs text-muted-foreground">
-                  {DiscountScopeLabels[appliedCoupon.scope?.type ?? 'all']}
-                </span>
+        {appliedServer ? (
+          <div className="space-y-2.5 rounded-lg border border-success/40 bg-success/10 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge className="bg-success text-success-foreground font-mono" dir="ltr">
+                    {appliedServer.code}
+                  </Badge>
+                  <Badge variant="outline" className="text-[11px] bg-card/70 text-success border-success/30">
+                    تاییدشده توسط سرور
+                  </Badge>
+                </div>
+                <p className="text-xs text-success font-medium tabular-nums">
+                  مبلغ تخفیف: {formatPrice(appliedServer.amount)} • قابل پرداخت جدید: {formatPrice(finalTotal)}
+                </p>
               </div>
-              <p className="text-xs text-success">
-                تخفیف اعمال‌شده: {formatPrice(discountAmount)}
-              </p>
+              <div className="flex items-center gap-1">
+                {isCalculationStale && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isCalculating}
+                    onClick={() => applyCoupon(appliedServer.code)}
+                  >
+                    <RefreshCw className={`ml-1 h-3.5 w-3.5 ${isCalculating ? 'animate-spin' : ''}`} />
+                    محاسبه مجدد
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={clearCoupon}
+                  className="text-destructive"
+                >
+                  <X className="ml-1 h-3.5 w-3.5" />
+                  حذف کد
+                </Button>
+              </div>
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={clearCoupon}
-              className="text-destructive"
-            >
-              <X className="ml-1 h-3.5 w-3.5" />
-              حذف کد
-            </Button>
+
+            {isCalculationStale && (
+              <p className="text-[11px] text-warning font-medium">
+                اقلام سبد، مشتری یا شعبه تغییر کرده است؛ لطفاً برای اطمینان از مبلغ دقیق مجدداً محاسبه کنید.
+              </p>
+            )}
+
+            {qualifiedItems.length > 0 && (
+              <div className="border-t border-success/20 pt-2 space-y-1">
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  اقلام مشمول تخفیف ({qualifiedItems.length}):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {qualifiedItems.map((it) => (
+                    <Badge key={it.id} variant="secondary" className="text-[11px] font-normal">
+                      {it.productName} ({it.quantity}×)
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
-          <div className="flex gap-2">
-            <Input
-              dir="ltr"
-              placeholder="مثال: SUMMER50"
-              value={couponInput}
-              onChange={(e) => setCouponInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  applyCoupon();
-                }
-              }}
-            />
-            <Button type="button" onClick={applyCoupon} variant="outline">
-              اعمال
-            </Button>
+          <div className="space-y-2">
+            <div className="flex gap-2">
+              <Input
+                dir="ltr"
+                placeholder="مثال: SUMMER50"
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    applyCoupon();
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                onClick={() => applyCoupon()}
+                variant="outline"
+                disabled={isCalculating || !couponInput.trim()}
+              >
+                {isCalculating && <Loader2 className="ml-1.5 h-3.5 w-3.5 animate-spin" />}
+                اعمال و محاسبه
+              </Button>
+            </div>
+            {previewHint && (
+              <p
+                className={`text-[11px] ${
+                  previewHint.eligible ? 'text-muted-foreground' : 'text-warning'
+                }`}
+              >
+                {previewHint.eligible
+                  ? `پیش‌نمایش تقریبی (تایید نهایی با سرور): حدود ${formatPrice(previewHint.amount)} تخفیف روی ${previewHint.matchedItemIds.length} قلم`
+                  : `پیش‌نمایش: ${previewHint.reason}`}
+              </p>
+            )}
           </div>
         )}
         <p className="text-[11px] text-muted-foreground">
-          کدهای تخفیف بر اساس محدوده تعریف‌شده (دسته، برند، محصول، کاربر یا گروه کاربری) اعتبارسنجی می‌شوند.
+          اعتبارسنجی نهایی قوانین، سقف تخفیف، محدوده شعبه/کانال و سقف استفاده هر کاربر سمت سرور انجام می‌شود.
         </p>
       </Card>
 

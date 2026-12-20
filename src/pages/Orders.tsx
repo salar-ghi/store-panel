@@ -199,7 +199,11 @@ export default function Orders() {
           branchId: orderData.branchId,
           registerId: orderData.registerId,
           cashierShiftId: orderData.cashierShiftId,
+          discountCode: orderData.discountCode,
         });
+        if (orderData.discountCode) {
+          queryClient.invalidateQueries({ queryKey: ["discounts"] });
+        }
         const registerEntries = queryClient.getQueriesData<CashRegister[]>({
           queryKey: [...financeKeys.all, "registers"],
         });

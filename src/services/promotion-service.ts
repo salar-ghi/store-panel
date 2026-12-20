@@ -1,5 +1,10 @@
 import apiClient from "@/lib/api-client";
-import { Discount, CreateDiscountRequest } from "@/types/promotion";
+import {
+  CalculateDiscountRequest,
+  CalculateDiscountResponse,
+  CreateDiscountRequest,
+  Discount,
+} from "@/types/promotion";
 
 export class PromotionService {
   static async getAllDiscounts(): Promise<Discount[]> {
@@ -27,5 +32,15 @@ export class PromotionService {
 
   static async deleteDiscount(id: string): Promise<void> {
     await apiClient.delete(`/api/Promotion/discounts/${id}`);
+  }
+
+  static async calculateDiscount(
+    payload: CalculateDiscountRequest
+  ): Promise<CalculateDiscountResponse> {
+    const response = await apiClient.post<CalculateDiscountResponse>(
+      "/api/Promotion/discounts/calculate",
+      payload
+    );
+    return response.data;
   }
 }

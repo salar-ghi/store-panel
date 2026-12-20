@@ -85,6 +85,8 @@ export interface Order {
   total: number;
   /** Discount applied to the whole order. */
   discount?: OrderDiscount;
+  /** Promo code validated by POST /api/Promotion/discounts/calculate. */
+  discountCode?: string;
   discountAmount?: number;
   /** VAT percentage (0..100) applied on (total - discountAmount). */
   vatRate?: number;
@@ -115,6 +117,7 @@ export interface CreateOrderRequest {
   customerAddress?: string;
   items: Omit<OrderItem, 'id'>[];
   discount?: OrderDiscount;
+  discountCode?: string;
   discountAmount?: number;
   vatRate?: number;
   vatAmount?: number;

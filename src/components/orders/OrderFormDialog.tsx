@@ -100,6 +100,8 @@ export function OrderFormDialog({
   const [availableMap, setAvailableMap] = useState<Record<number, number>>({});
 
   const [discount, setDiscount] = useState<OrderDiscount>({ type: "percent", value: 0 });
+  const [discountCode, setDiscountCode] = useState<string>("");
+  const [qualifiedItemIds, setQualifiedItemIds] = useState<string[]>([]);
   const [vatRate, setVatRate] = useState<number>(0);
   const [shippingAmount, setShippingAmount] = useState<number>(0);
   const [payments, setPayments] = useState<PaymentSplit[]>([]);
@@ -233,6 +235,8 @@ export function OrderFormDialog({
       const firstSpace = order.items.find((i) => i.spaceId)?.spaceId;
       setScopeSpaceId(firstSpace ?? 0);
       setDiscount(order.discount ?? { type: "percent", value: 0 });
+      setDiscountCode(order.discountCode ?? "");
+      setQualifiedItemIds([]);
       setVatRate(order.vatRate ?? 0);
       setShippingAmount(order.shippingAmount ?? 0);
       setPayments(order.payments ?? []);
@@ -248,6 +252,8 @@ export function OrderFormDialog({
       setSelectedItems(new Map());
       setScopeSpaceId(0);
       setDiscount({ type: "percent", value: 0 });
+      setDiscountCode("");
+      setQualifiedItemIds([]);
       setVatRate(0);
       setShippingAmount(0);
       setPayments([]);
@@ -470,6 +476,7 @@ export function OrderFormDialog({
       items: orderItems,
       total: subtotal,
       discount,
+      discountCode: discountCode.trim() || undefined,
       discountAmount,
       vatRate,
       vatAmount,
@@ -756,9 +763,15 @@ export function OrderFormDialog({
           {/* Step 3: payment */}
           <TabsContent value="payment" className="pt-2">
             <PaymentPanel
+              key={order?.id ?? "new-order-payment"}
               subtotal={subtotal}
               discount={discount}
               onDiscountChange={setDiscount}
+              discountCode={discountCode}
+              onDiscountCodeChange={setDiscountCode}
+              onServerDiscountApplied={(info) =>
+                setQualifiedItemIds(info?.qualifiedItemIds ?? [])
+              }
               vatRate={vatRate}
               onVatRateChange={setVatRate}
               shippingAmount={shippingAmount}
@@ -767,6 +780,8 @@ export function OrderFormDialog({
               onPaymentsChange={setPayments}
               items={orderItems}
               customerId={customerData.id}
+              branchId={branchId || undefined}
+              channel={channel}
             />
           </TabsContent>
 
@@ -846,7 +861,19 @@ export function OrderFormDialog({
                   <span className="tabular-nums">{formatPrice(subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-destructive">
-                  <span>تخفیف (Discount)</span>
+                  <span className="flex items-center gap-1.5">
+                    تخفیف (Discount)
+                    {discountCode && (
+                      <Badge variant="outline" className="font-mono text-[10px]" dir="ltr">
+                        {discountCode}
+                      </Badge>
+                    )}
+                    {qualifiedItemIds.length > 0 && (
+                      <span className="text-[11px] text-muted-foreground">
+                        ({qualifiedItemIds.length} قلم مشمول)
+                      </span>
+                    )}
+                  </span>
                   <span className="tabular-nums">- {formatPrice(discountAmount)}</span>
                 </div>
                 <div className="flex justify-between">

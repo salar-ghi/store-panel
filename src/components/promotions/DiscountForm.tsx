@@ -33,16 +33,24 @@ import { z } from "zod";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { PersianDatePicker } from "@/components/ui/persian-datepicker";
+import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PromotionService } from "@/services/promotion-service";
 import { CategoryService } from "@/services/category-service";
 import { BrandService } from "@/services/brand-service";
 import { ProductService } from "@/services/product-service";
 import { UserService } from "@/services/user-service";
+import { useFinanceBranches } from "@/hooks/use-finance";
 import { MultiSelectCheckbox, MultiSelectItem } from "@/components/ui/multi-select-checkbox";
 import { DiscountScopeLabels } from "@/lib/discount-eval";
-import type { DiscountScopeType } from "@/types/promotion";
-import { Loader2, Target, X } from "lucide-react";
+import {
+  Discount,
+  DiscountAllowedChannel,
+  DiscountAllowedChannelLabels,
+  DiscountScopeType,
+  normalizeDiscountScope,
+} from "@/types/promotion";
+import { Building2, Loader2, Target, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -126,10 +134,14 @@ const discountFormSchema = z
     amount: z.string().refine((v) => !isNaN(Number(v)) && Number(v) > 0, {
       message: "مقدار تخفیف باید یک عدد مثبت باشد",
     }),
-    startDate: z.date({ required_error: "تاریخ شروع الزامی است" }),
-    endDate: z.date({ required_error: "تاریخ پایان الزامی است" }),
+    startDate: z.date({ error: "تاریخ شروع الزامی است" }),
+    endDate: z.date({ error: "تاریخ پایان الزامی است" }),
     minimumOrder: z.string().optional(),
+    maxDiscountAmount: z.string().optional(),
     maxUsage: z.string().optional(),
+    perUserMaxUsage: z.string().optional(),
+    allowedChannel: z.enum(["all", "online", "pos"]).default("all"),
+    branchIds: z.array(z.string()).default([]),
     description: z.string().optional(),
     isActive: z.boolean().default(true),
     scopeType: z.enum(["all", "categories", "brands", "products", "users", "roles"]),
@@ -165,25 +177,20 @@ const discountFormSchema = z
 
 type DiscountFormValues = z.infer<typeof discountFormSchema>;
 
-interface DiscountFormProps {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}
-
-export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-
-  const form = useForm<DiscountFormValues>({
-    resolver: zodResolver(discountFormSchema),
-    defaultValues: {
+function getFormValuesFromDiscount(discount?: Discount | null): DiscountFormValues {
+  if (!discount) {
+    return {
       code: "",
       discountType: "percentage",
       amount: "",
       startDate: new Date(),
       endDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
       minimumOrder: "",
+      maxDiscountAmount: "",
       maxUsage: "",
+      perUserMaxUsage: "",
+      allowedChannel: "all",
+      branchIds: [],
       description: "",
       isActive: true,
       scopeType: "all",
@@ -192,12 +199,63 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
       scopeProductIds: [],
       scopeUserIds: [],
       scopeRoleIds: [],
-    },
+    };
+  }
+  const scope = normalizeDiscountScope(discount);
+  const start = discount.startDate ? new Date(discount.startDate) : new Date();
+  const end = discount.endDate ? new Date(discount.endDate) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  return {
+    code: discount.code ?? "",
+    discountType: discount.discountType ?? "percentage",
+    amount: discount.amount != null ? String(discount.amount) : "",
+    startDate: Number.isNaN(start.getTime()) ? new Date() : start,
+    endDate: Number.isNaN(end.getTime()) ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) : end,
+    minimumOrder: discount.minimumOrder ? String(discount.minimumOrder) : "",
+    maxDiscountAmount: discount.maxDiscountAmount ? String(discount.maxDiscountAmount) : "",
+    maxUsage: discount.maxUsage ? String(discount.maxUsage) : "",
+    perUserMaxUsage: discount.perUserMaxUsage ? String(discount.perUserMaxUsage) : "",
+    allowedChannel: discount.allowedChannel ?? "all",
+    branchIds: discount.branchIds ?? [],
+    description: discount.description ?? "",
+    isActive: discount.isActive ?? true,
+    scopeType: scope.type,
+    scopeCategoryIds: (scope.categoryIds ?? []).map(String),
+    scopeBrandIds: (scope.brandIds ?? []).map(String),
+    scopeProductIds: (scope.productIds ?? []).map(String),
+    scopeUserIds: (scope.userIds ?? []).map(String),
+    scopeRoleIds: (scope.roleIds ?? []).map(String),
+  };
+}
+
+interface DiscountFormProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  discount?: Discount | null;
+}
+
+export function DiscountForm({ open, onOpenChange, discount }: DiscountFormProps) {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const isEditing = Boolean(discount);
+
+  const form = useForm<DiscountFormValues>({
+    resolver: zodResolver(discountFormSchema),
+    defaultValues: getFormValuesFromDiscount(discount),
   });
 
+  useEffect(() => {
+    if (open) {
+      form.reset(getFormValuesFromDiscount(discount));
+    }
+  }, [open, discount, form]);
+
   const scopeType = form.watch("scopeType");
+  const discountType = form.watch("discountType");
 
   // Only fetch options needed by the current scope, but cache them.
+  const { data: branches = [], isLoading: loadingBranches } = useFinanceBranches({
+    enabled: open,
+  });
   const { data: categories = [], isLoading: loadingCategories } = useQuery({
     queryKey: ["categories"],
     queryFn: () => CategoryService.getAllCategories(),
@@ -229,7 +287,7 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
     staleTime: 5 * 60 * 1000,
   });
 
-  const createMutation = useMutation({
+  const saveMutation = useMutation({
     mutationFn: (data: DiscountFormValues) => {
       const scope =
         data.scopeType === "all"
@@ -244,32 +302,45 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
           ? { type: "users" as DiscountScopeType, userIds: data.scopeUserIds }
           : { type: "roles" as DiscountScopeType, roleIds: data.scopeRoleIds };
 
-      return PromotionService.createDiscount({
-        code: data.code,
+      const payload = {
+        code: data.code.trim(),
         discountType: data.discountType,
         amount: Number(data.amount),
         startDate: data.startDate.toISOString(),
         endDate: data.endDate.toISOString(),
         minimumOrder: data.minimumOrder ? Number(data.minimumOrder) : undefined,
+        maxDiscountAmount: data.maxDiscountAmount ? Number(data.maxDiscountAmount) : undefined,
         maxUsage: data.maxUsage ? Number(data.maxUsage) : undefined,
-        description: data.description,
+        perUserMaxUsage: data.perUserMaxUsage ? Number(data.perUserMaxUsage) : undefined,
+        allowedChannel: data.allowedChannel,
+        branchIds: data.branchIds.length > 0 ? data.branchIds : undefined,
+        description: data.description?.trim() || undefined,
         isActive: data.isActive,
         scope,
-      });
+        scopeType: data.scopeType,
+      };
+
+      if (discount) {
+        return PromotionService.updateDiscount(discount.id, payload);
+      }
+      return PromotionService.createDiscount(payload);
     },
     onSuccess: (_, vars) => {
       queryClient.invalidateQueries({ queryKey: ["discounts"] });
       toast({
-        title: "کد تخفیف ایجاد شد",
-        description: `کد تخفیف ${vars.code} با موفقیت ایجاد شد.`,
+        title: isEditing ? "کد تخفیف بروزرسانی شد" : "کد تخفیف ایجاد شد",
+        description: `کد تخفیف ${vars.code} با موفقیت ${isEditing ? "ویرایش" : "ایجاد"} شد.`,
       });
-      form.reset();
+      if (!isEditing) {
+        form.reset(getFormValuesFromDiscount(null));
+      }
       onOpenChange(false);
     },
-    onError: (err: any) => {
+    onError: (err: unknown) => {
+      const apiErr = err as { response?: { data?: { message?: string } }; message?: string };
       toast({
-        title: "خطا در ایجاد کد تخفیف",
-        description: err?.response?.data?.message || err?.message || "خطای ناشناخته",
+        title: isEditing ? "خطا در ویرایش کد تخفیف" : "خطا در ایجاد کد تخفیف",
+        description: apiErr?.response?.data?.message || apiErr?.message || "خطای ناشناخته",
         variant: "destructive",
       });
     },
@@ -277,14 +348,18 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[640px] max-h-[92vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-[680px] max-h-[92vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>ایجاد کد تخفیف جدید</DialogTitle>
-          <DialogDescription>اطلاعات کد تخفیف جدید را وارد کنید.</DialogDescription>
+          <DialogTitle>{isEditing ? `ویرایش کد تخفیف ${discount?.code}` : "ایجاد کد تخفیف جدید"}</DialogTitle>
+          <DialogDescription>
+            {isEditing
+              ? "قوانین، سقف تخفیف، محدوده اعمال، کانال و شعب مجاز را بروزرسانی کنید."
+              : "اطلاعات کد تخفیف جدید و قوانین اعمال آن را وارد کنید."}
+          </DialogDescription>
         </DialogHeader>
         <Form {...form}>
           <form
-            onSubmit={form.handleSubmit((d) => createMutation.mutate(d))}
+            onSubmit={form.handleSubmit((d) => saveMutation.mutate(d))}
             className="space-y-4"
             dir="rtl"
           >
@@ -309,7 +384,7 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
                 render={({ field }) => (
                   <FormItem>
                     <FormLabel>نوع تخفیف</FormLabel>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
+                    <Select onValueChange={field.onChange} value={field.value}>
                       <FormControl>
                         <SelectTrigger>
                           <SelectValue placeholder="نوع تخفیف را انتخاب کنید" />
@@ -329,7 +404,7 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
                 control={form.control}
                 name="amount"
                 render={({ field }) => {
-                  const isPercent = form.watch("discountType") === "percentage";
+                  const isPercent = discountType === "percentage";
                   return (
                     <FormItem>
                       <FormLabel>مقدار تخفیف</FormLabel>
@@ -403,7 +478,7 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
                     <FormControl>
                       <PriceInput
                         value={field.value ? Number(field.value) : undefined}
-                        onChange={(n) => field.onChange(String(n))}
+                        onChange={(n) => field.onChange(n ? String(n) : "")}
                         placeholder="اختیاری"
                       />
                     </FormControl>
@@ -414,18 +489,111 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
 
               <FormField
                 control={form.control}
-                name="maxUsage"
+                name="maxDiscountAmount"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>حداکثر استفاده</FormLabel>
+                    <FormLabel>سقف تخفیف (تومان)</FormLabel>
                     <FormControl>
-                      <Input type="number" min={1} placeholder="اختیاری" {...field} />
+                      <PriceInput
+                        value={field.value ? Number(field.value) : undefined}
+                        onChange={(n) => field.onChange(n ? String(n) : "")}
+                        placeholder="اختیاری (مثلاً ۲۰۰,۰۰۰)"
+                      />
                     </FormControl>
+                    <FormDescription className="text-[11px]">
+                      حداکثر مبلغ قابل کسر برای تخفیف‌های درصدی یا سقفی
+                    </FormDescription>
                     <FormMessage />
                   </FormItem>
                 )}
               />
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <FormField
+                control={form.control}
+                name="maxUsage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>حداکثر استفاده کل</FormLabel>
+                    <FormControl>
+                      <Input type="number" min={1} placeholder="نامحدود" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="perUserMaxUsage"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>سقف استفاده هر کاربر</FormLabel>
+                    <FormControl>
+                      <Input type="number" min={1} placeholder="نامحدود" {...field} />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name="allowedChannel"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>کانال مجاز</FormLabel>
+                    <Select onValueChange={field.onChange} value={field.value}>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        {(Object.keys(DiscountAllowedChannelLabels) as DiscountAllowedChannel[]).map(
+                          (ch) => (
+                            <SelectItem key={ch} value={ch}>
+                              {DiscountAllowedChannelLabels[ch]}
+                            </SelectItem>
+                          ),
+                        )}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            {/* --- Branch restriction --- */}
+            <Card className="space-y-3 p-4">
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-primary" />
+                <p className="text-sm font-semibold">محدودیت شعبه (اختیاری)</p>
+              </div>
+              <FormField
+                control={form.control}
+                name="branchIds"
+                render={({ field }) => (
+                  <FormItem>
+                    <ScopePicker
+                      label="در صورت انتخاب نکردن هیچ شعبه‌ای، کد روی همه شعب معتبر است."
+                      isLoading={loadingBranches}
+                      items={branches.map((b) => ({
+                        id: b.id,
+                        name: b.name,
+                        description: b.city || b.code,
+                      }))}
+                      selectedIds={field.value}
+                      onSelectionChange={field.onChange}
+                      emptyMessage="شعبه‌ای ثبت نشده است"
+                    />
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </Card>
 
             {/* --- Scope / eligibility --- */}
             <Card className="space-y-3 p-4">
@@ -612,12 +780,15 @@ export function DiscountForm({ open, onOpenChange }: DiscountFormProps) {
               )}
             />
 
-            <DialogFooter>
-              <Button type="submit" disabled={createMutation.isPending}>
-                {createMutation.isPending && (
+            <DialogFooter className="gap-2">
+              <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+                انصراف
+              </Button>
+              <Button type="submit" disabled={saveMutation.isPending}>
+                {saveMutation.isPending && (
                   <Loader2 className="ml-2 h-4 w-4 animate-spin" />
                 )}
-                ایجاد کد تخفیف
+                {isEditing ? "ذخیره تغییرات" : "ایجاد کد تخفیف"}
               </Button>
             </DialogFooter>
           </form>
