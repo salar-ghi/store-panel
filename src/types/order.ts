@@ -25,6 +25,32 @@ export interface OrderItem {
   shelfCode?: string;
 }
 
+export type OrderChannel = 'online' | 'physical_pos' | 'phone' | 'marketplace' | 'panel';
+
+export const OrderChannelLabels: Record<OrderChannel, string> = {
+  online: 'فروشگاه آنلاین',
+  physical_pos: 'فروش حضوری (POS)',
+  phone: 'تلفنی',
+  marketplace: 'مارکت‌پلیس',
+  panel: 'پنل مدیریت',
+};
+
+export function validatePosShiftSelection(input: {
+  channel?: OrderChannel;
+  cashierShiftId?: string;
+  isEditing: boolean;
+  openShiftIds?: string[];
+}): string | null {
+  if (input.isEditing || input.channel !== 'physical_pos') return null;
+  if (!input.cashierShiftId?.trim()) {
+    return 'برای ثبت فروش حضوری (POS)، انتخاب یک شیفت فعال صندوق‌دار الزامی است';
+  }
+  if (input.openShiftIds && !input.openShiftIds.includes(input.cashierShiftId)) {
+    return 'شیفت انتخاب‌شده دیگر باز نیست؛ لطفاً یک شیفت فعال انتخاب کنید';
+  }
+  return null;
+}
+
 export interface Order {
   id: string;
   /** Linked user id (when picked from existing users). */
@@ -43,8 +69,11 @@ export interface Order {
   payments?: PaymentSplit[];
   paymentStatus?: PaymentStatus;
   status: 'pending' | 'approved' | 'rejected' | 'shipped' | 'delivered';
-  /** Where the order originated: the online storefront or this admin panel. */
-  channel?: 'online' | 'panel';
+  /** Where the order originated. */
+  channel?: OrderChannel;
+  branchId?: string;
+  registerId?: string;
+  cashierShiftId?: string;
   /** Optional basket the order was converted from (storefront carts). */
   basketId?: string;
   date: string;
@@ -63,7 +92,10 @@ export interface CreateOrderRequest {
   finalTotal: number;
   payments: PaymentSplit[];
   paymentStatus: PaymentStatus;
-  channel?: 'online' | 'panel';
+  channel?: OrderChannel;
+  branchId?: string;
+  registerId?: string;
+  cashierShiftId?: string;
   basketId?: string;
   notes?: string;
 }

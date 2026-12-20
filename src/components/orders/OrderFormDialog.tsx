@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Order, OrderItem } from "@/types/order";
+import { Link } from "react-router-dom";
+import { Order, OrderChannel, OrderChannelLabels, OrderItem, validatePosShiftSelection } from "@/types/order";
 import { Product } from "@/types/product";
 import { Category } from "@/types/category";
 import { Brand } from "@/types/brand";
@@ -42,6 +43,8 @@ import {
   Wallet,
   FileText,
   CheckCircle2,
+  Store,
+  AlertTriangle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { StorageService } from "@/services/storage-service";
@@ -49,6 +52,7 @@ import { InventoryEngine, StockLocation } from "@/services/inventory-engine";
 import { StorageSpaceTypeLabels } from "@/types/storage";
 import { formatPrice } from "@/lib/format";
 import { PaymentMethodLabels } from "@/types/payment";
+import { useFinanceBranches, useFinanceRegisters, useFinanceShifts } from "@/hooks/use-finance";
 
 interface OrderFormDialogProps {
   open: boolean;
@@ -97,8 +101,37 @@ export function OrderFormDialog({
 
   const [discount, setDiscount] = useState<OrderDiscount>({ type: "percent", value: 0 });
   const [payments, setPayments] = useState<PaymentSplit[]>([]);
+  const [channel, setChannel] = useState<OrderChannel>("panel");
+  const [branchId, setBranchId] = useState<string>("");
+  const [registerId, setRegisterId] = useState<string>("");
+  const [cashierShiftId, setCashierShiftId] = useState<string>("");
 
   const isEditing = !!order;
+
+  const { data: branches = [] } = useFinanceBranches({ enabled: open });
+  const { data: registers = [] } = useFinanceRegisters(branchId || undefined, {
+    enabled: open && channel === "physical_pos",
+  });
+  const { data: openShifts = [], isLoading: isShiftsLoading } = useFinanceShifts(
+    {
+      branchId: branchId || undefined,
+      status: "Open",
+    },
+    { enabled: open && channel === "physical_pos" },
+  );
+
+  const selectedShift = useMemo(
+    () => openShifts.find((s) => s.id === cashierShiftId),
+    [openShifts, cashierShiftId],
+  );
+  const selectedBranch = useMemo(
+    () => branches.find((b) => b.id === branchId),
+    [branches, branchId],
+  );
+  const selectedRegister = useMemo(
+    () => registers.find((r) => r.id === registerId),
+    [registers, registerId],
+  );
 
   const { data: spaces = [] } = useQuery({
     queryKey: ["storage", "spaces"],
@@ -199,6 +232,10 @@ export function OrderFormDialog({
       setScopeSpaceId(firstSpace ?? 0);
       setDiscount(order.discount ?? { type: "percent", value: 0 });
       setPayments(order.payments ?? []);
+      setChannel(order.channel ?? (order.basketId ? "online" : "panel"));
+      setBranchId(order.branchId ?? "");
+      setRegisterId(order.registerId ?? "");
+      setCashierShiftId(order.cashierShiftId ?? "");
       setStep("customer");
     } else {
       setCustomerData({ firstName: "", lastName: "", phone: "" });
@@ -208,6 +245,10 @@ export function OrderFormDialog({
       setScopeSpaceId(0);
       setDiscount({ type: "percent", value: 0 });
       setPayments([]);
+      setChannel("panel");
+      setBranchId("");
+      setRegisterId("");
+      setCashierShiftId("");
       setStep("customer");
     }
   }, [open, order]);
@@ -288,13 +329,47 @@ export function OrderFormDialog({
   const isFirst = stepIndex === 0;
   const isLast = stepIndex === STEPS.length - 1;
 
+  const handleChannelChange = (nextChannel: OrderChannel) => {
+    setChannel(nextChannel);
+    if (nextChannel !== "physical_pos") {
+      setRegisterId("");
+      setCashierShiftId("");
+    }
+  };
+
+  const handleBranchChange = (nextBranchId: string) => {
+    const resolved = nextBranchId === "none" ? "" : nextBranchId;
+    setBranchId(resolved);
+    if (channel === "physical_pos" && selectedShift && resolved && selectedShift.branchId !== resolved) {
+      setRegisterId("");
+      setCashierShiftId("");
+    }
+  };
+
+  const handleShiftChange = (nextShiftId: string) => {
+    setCashierShiftId(nextShiftId);
+    const shift = openShifts.find((s) => s.id === nextShiftId);
+    if (shift) {
+      setBranchId(shift.branchId);
+      setRegisterId(shift.registerId);
+    }
+  };
+
   const canGoNext = useMemo(() => {
     if (step === "customer") {
-      return !!(
+      const hasCustomer = !!(
         customerData.firstName?.trim() &&
         customerData.lastName?.trim() &&
         customerData.phone?.trim()
       );
+      if (!hasCustomer) return false;
+      const posErr = validatePosShiftSelection({
+        channel,
+        cashierShiftId,
+        isEditing,
+        openShiftIds: isShiftsLoading ? undefined : openShifts.map((s) => s.id),
+      });
+      return !posErr;
     }
     if (step === "products") return orderItems.length > 0;
     if (step === "payment") {
@@ -302,7 +377,7 @@ export function OrderFormDialog({
       return payments.length > 0;
     }
     return true;
-  }, [step, customerData, orderItems, payments]);
+  }, [step, customerData, orderItems, payments, channel, cashierShiftId, isEditing, isShiftsLoading, openShifts]);
 
   const handleSubmit = () => {
     if (
@@ -311,6 +386,17 @@ export function OrderFormDialog({
       !customerData.phone.trim()
     ) {
       toast.error("اطلاعات مشتری ناقص است");
+      setStep("customer");
+      return;
+    }
+    const posErr = validatePosShiftSelection({
+      channel,
+      cashierShiftId,
+      isEditing,
+      openShiftIds: isShiftsLoading ? undefined : openShifts.map((s) => s.id),
+    });
+    if (posErr) {
+      toast.error(posErr);
       setStep("customer");
       return;
     }
@@ -377,6 +463,10 @@ export function OrderFormDialog({
       finalTotal,
       payments,
       paymentStatus,
+      channel,
+      branchId: branchId || undefined,
+      registerId: channel === "physical_pos" ? registerId || undefined : undefined,
+      cashierShiftId: channel === "physical_pos" ? cashierShiftId || undefined : undefined,
       notes: notes.trim(),
     });
     onOpenChange(false);
@@ -384,8 +474,15 @@ export function OrderFormDialog({
 
   const goNext = () => {
     if (!canGoNext) {
-      if (step === "customer") toast.error("اطلاعات مشتری را تکمیل کنید");
-      else if (step === "products") toast.error("حداقل یک محصول انتخاب کنید");
+      if (step === "customer") {
+        const posErr = validatePosShiftSelection({
+          channel,
+          cashierShiftId,
+          isEditing,
+          openShiftIds: isShiftsLoading ? undefined : openShifts.map((s) => s.id),
+        });
+        toast.error(posErr || "اطلاعات مشتری را تکمیل کنید");
+      } else if (step === "products") toast.error("حداقل یک محصول انتخاب کنید");
       else if (step === "payment") toast.error("حداقل یک روش پرداخت اضافه کنید");
       return;
     }
@@ -494,6 +591,102 @@ export function OrderFormDialog({
 
           {/* Step 1: customer */}
           <TabsContent value="customer" className="space-y-4 pt-2">
+            {/* Sales channel & POS shift attribution */}
+            <Card className="p-4 space-y-3 bg-muted/20 border-dashed">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Store className="h-4 w-4 text-primary" />
+                <span>کانال فروش و اطلاعات شعبه / صندوق</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>کانال فروش</Label>
+                  <Select value={channel} onValueChange={(v) => handleChannelChange(v as OrderChannel)}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="انتخاب کانال فروش" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(Object.keys(OrderChannelLabels) as OrderChannel[]).map((ch) => (
+                        <SelectItem key={ch} value={ch}>
+                          {OrderChannelLabels[ch]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label>شعبه {channel === "physical_pos" ? "(فیلتر شیفت‌ها)" : "(اختیاری)"}</Label>
+                  <Select value={branchId || "none"} onValueChange={handleBranchChange}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="انتخاب شعبه" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">همه / بدون شعبه مشخص</SelectItem>
+                      {branches.map((b) => (
+                        <SelectItem key={b.id} value={b.id}>
+                          {b.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {channel === "physical_pos" && (
+                <div className="space-y-2 pt-1">
+                  <Label>
+                    شیفت فعال صندوق‌دار {!isEditing && <span className="text-destructive">*</span>}
+                  </Label>
+                  {!isEditing && !isShiftsLoading && openShifts.length === 0 ? (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-xs text-warning-foreground">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="h-4 w-4 text-warning shrink-0 mt-0.5" />
+                        <span>
+                          هیچ شیفت بازی برای ثبت فروش حضوری یافت نشد. ابتدا در بخش «صندوق‌ها و شیفت POS» یک شیفت باز کنید.
+                        </span>
+                      </div>
+                      <Button asChild size="sm" variant="outline" className="shrink-0">
+                        <Link to="/finance/pos" onClick={() => onOpenChange(false)}>
+                          باز کردن شیفت
+                        </Link>
+                      </Button>
+                    </div>
+                  ) : (
+                    <Select value={cashierShiftId} onValueChange={handleShiftChange}>
+                      <SelectTrigger className={!isEditing && !cashierShiftId ? "border-warning" : ""}>
+                        <SelectValue
+                          placeholder={isShiftsLoading ? "در حال دریافت شیفت‌های باز..." : "انتخاب شیفت فعال صندوق‌دار"}
+                        />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {isEditing &&
+                          order?.cashierShiftId &&
+                          !openShifts.some((s) => s.id === order.cashierShiftId) && (
+                            <SelectItem value={order.cashierShiftId}>
+                              شیفت فعلی سفارش ({order.cashierShiftId.slice(0, 8)})
+                            </SelectItem>
+                          )}
+                        {openShifts.map((shift) => (
+                          <SelectItem key={shift.id} value={shift.id}>
+                            {shift.registerName || shift.registerId} —{" "}
+                            {shift.branchName ||
+                              branches.find((b) => b.id === shift.branchId)?.name ||
+                              shift.branchId}{" "}
+                            (صندوق‌دار: {shift.cashierUserId})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                  {cashierShiftId && (
+                    <p className="text-xs text-muted-foreground">
+                      شعبه: {selectedShift?.branchName || selectedBranch?.name || branchId || "—"} • صندوق:{" "}
+                      {selectedShift?.registerName || selectedRegister?.name || registerId || "—"}
+                    </p>
+                  )}
+                </div>
+              )}
+            </Card>
+
             <CustomerPicker
               value={customerData}
               onChange={(c) => {
@@ -583,6 +776,29 @@ export function OrderFormDialog({
                   <div className="sm:col-span-2">
                     <span className="text-muted-foreground">آدرس: </span>
                     {customerAddress}
+                  </div>
+                )}
+                <div>
+                  <span className="text-muted-foreground">کانال فروش: </span>
+                  <Badge variant="outline">{OrderChannelLabels[channel]}</Badge>
+                </div>
+                {branchId && (
+                  <div>
+                    <span className="text-muted-foreground">شعبه: </span>
+                    <span className="font-medium">
+                      {selectedShift?.branchName || selectedBranch?.name || branchId}
+                    </span>
+                  </div>
+                )}
+                {channel === "physical_pos" && cashierShiftId && (
+                  <div className="sm:col-span-2">
+                    <span className="text-muted-foreground">صندوق / شیفت فعال: </span>
+                    <span className="font-medium">
+                      {selectedShift?.registerName || selectedRegister?.name || registerId || "—"}
+                    </span>
+                    <span className="text-xs text-muted-foreground font-mono mr-2">
+                      ({cashierShiftId})
+                    </span>
                   </div>
                 )}
               </div>

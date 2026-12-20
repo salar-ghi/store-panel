@@ -91,8 +91,10 @@ export function BranchFormDialog({ open, onOpenChange }: BranchFormDialogProps) 
                 <SelectContent>
                   <SelectItem value="supermarket">سوپرمارکت</SelectItem>
                   <SelectItem value="chain_store">فروشگاه زنجیره‌ای</SelectItem>
+                  <SelectItem value="hypermarket">هایپرمارکت</SelectItem>
                   <SelectItem value="online">فروشگاه آنلاین</SelectItem>
                   <SelectItem value="warehouse">انبار مرکزی</SelectItem>
+                  <SelectItem value="headoffice">دفتر مرکزی</SelectItem>
                 </SelectContent>
               </Select>
             </div>

@@ -1,4 +1,4 @@
-import { useQuery, useMutation, useQueryClient, UseQueryOptions } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { FinanceService, ApprovalLog } from "@/services/finance-service";
 import {
   Branch,
@@ -9,6 +9,15 @@ import {
   RecurringBill,
   Transaction,
   BranchPerformance,
+  CashRegister,
+  CreateCashRegisterRequest,
+  CashierShift,
+  CashierShiftStatus,
+  OpenCashierShiftRequest,
+  CashShiftMovementRequest,
+  CloseCashierShiftRequest,
+  InterBranchTransfer,
+  CreateInterBranchTransferRequest,
 } from "@/types/finance";
 
 export interface TransactionQueryParams {
@@ -41,13 +50,29 @@ export const financeKeys = {
   journalEntries: (params?: Record<string, unknown>) => [...financeKeys.all, "journalEntries", params ?? {}] as const,
   trialBalance: (params?: Record<string, unknown>) => [...financeKeys.all, "trialBalance", params ?? {}] as const,
   cashFlow: (params?: FinanceOverviewFilterParams) => [...financeKeys.all, "cashFlow", params ?? {}] as const,
-  branchPerformance: () => [...financeKeys.all, "branchPerformance"] as const,
+  branchPerformance: (params?: FinanceOverviewFilterParams) => [...financeKeys.all, "branchPerformance", params ?? {}] as const,
+  registers: (branchId?: string) => [...financeKeys.all, "registers", branchId ?? "all"] as const,
+  shifts: (params?: { branchId?: string; registerId?: string; status?: CashierShiftStatus }) =>
+    [...financeKeys.all, "shifts", params ?? {}] as const,
+  transfers: (branchId?: string) => [...financeKeys.all, "transfers", branchId ?? "all"] as const,
 };
 
-export function useFinanceBranches() {
+function normalizeOverviewParams(params?: FinanceOverviewFilterParams | string): FinanceOverviewFilterParams | undefined {
+  if (typeof params === "string") {
+    return { branchId: params === "all" ? undefined : params };
+  }
+  if (!params) return undefined;
+  return {
+    ...params,
+    branchId: params.branchId === "all" ? undefined : params.branchId,
+  };
+}
+
+export function useFinanceBranches(options?: { enabled?: boolean }) {
   return useQuery<Branch[]>({
     queryKey: financeKeys.branches(),
     queryFn: () => FinanceService.getBranches(),
+    enabled: options?.enabled ?? true,
   });
 }
 
@@ -224,10 +249,11 @@ export function useFinanceApprovalLogs() {
 }
 
 
-export function useFinanceBranchPerformance() {
+export function useFinanceBranchPerformance(params?: FinanceOverviewFilterParams) {
+  const normalizedParams = normalizeOverviewParams(params);
   return useQuery<BranchPerformance[]>({
-    queryKey: financeKeys.branchPerformance(),
-    queryFn: () => FinanceService.getBranchPerformance(),
+    queryKey: financeKeys.branchPerformance(normalizedParams),
+    queryFn: () => FinanceService.getBranchPerformance(normalizedParams),
   });
 }
 
@@ -235,9 +261,127 @@ export function useFinanceBranchPerformance() {
 export function invalidateFinanceTransactions(queryClient: ReturnType<typeof useQueryClient>) {
   queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "transactions"] });
   queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "summary"] });
-  queryClient.invalidateQueries({ queryKey: financeKeys.cashFlow() });
-  queryClient.invalidateQueries({ queryKey: financeKeys.branchPerformance() });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "cashFlow"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "branchPerformance"] });
   queryClient.invalidateQueries({ queryKey: financeKeys.approvalLogs() });
+}
+
+export function invalidateFinancePos(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "registers"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "shifts"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "transfers"] });
+  queryClient.invalidateQueries({ queryKey: financeKeys.accounts() });
+  invalidateFinanceTransactions(queryClient);
+}
+
+// Cash Registers, Cashier Shifts (Physical POS) & Inter-Branch Transfers
+export function useFinanceRegisters(branchId?: string, options?: { enabled?: boolean }) {
+  const normalized = branchId && branchId !== "all" ? branchId : undefined;
+  return useQuery<CashRegister[]>({
+    queryKey: financeKeys.registers(normalized),
+    queryFn: () => FinanceService.getRegisters(normalized),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useCreateRegister() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateCashRegisterRequest) => FinanceService.createRegister(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "registers"] });
+    },
+  });
+}
+
+export function useUpdateRegister() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: Partial<CreateCashRegisterRequest> }) =>
+      FinanceService.updateRegister(id, patch),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "registers"] });
+    },
+  });
+}
+
+export function useFinanceShifts(
+  params?: { branchId?: string; registerId?: string; status?: CashierShiftStatus },
+  options?: { enabled?: boolean },
+) {
+  const normalized = params
+    ? {
+        branchId: params.branchId && params.branchId !== "all" ? params.branchId : undefined,
+        registerId: params.registerId && params.registerId !== "all" ? params.registerId : undefined,
+        status: params.status,
+      }
+    : undefined;
+  return useQuery<CashierShift[]>({
+    queryKey: financeKeys.shifts(normalized),
+    queryFn: () => FinanceService.getShifts(normalized),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useOpenShift() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: OpenCashierShiftRequest) => FinanceService.openShift(input),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "shifts"] });
+    },
+  });
+}
+
+export function useRecordShiftCashMovement() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ shiftId, input }: { shiftId: string; input: CashShiftMovementRequest }) =>
+      FinanceService.recordShiftCashMovement(shiftId, input),
+    onSuccess: () => {
+      invalidateFinancePos(queryClient);
+    },
+  });
+}
+
+export function useCloseShift() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ shiftId, input }: { shiftId: string; input: CloseCashierShiftRequest }) =>
+      FinanceService.closeShift(shiftId, input),
+    onSuccess: () => {
+      invalidateFinancePos(queryClient);
+    },
+  });
+}
+
+export function useReconcileShift() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (shiftId: string) => FinanceService.reconcileShift(shiftId),
+    onSuccess: () => {
+      invalidateFinancePos(queryClient);
+    },
+  });
+}
+
+export function useFinanceTransfers(branchId?: string, options?: { enabled?: boolean }) {
+  const normalized = branchId && branchId !== "all" ? branchId : undefined;
+  return useQuery<InterBranchTransfer[]>({
+    queryKey: financeKeys.transfers(normalized),
+    queryFn: () => FinanceService.getTransfers(normalized),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useCreateTransfer() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateInterBranchTransferRequest) => FinanceService.createTransfer(input),
+    onSuccess: () => {
+      invalidateFinancePos(queryClient);
+    },
+  });
 }
 
 export function useCreateBranch() {

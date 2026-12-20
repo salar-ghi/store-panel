@@ -26,9 +26,17 @@ export default function FinanceOverview() {
   }, [branchId, dateRange]);
 
   const { data: branches = [] } = useFinanceBranches();
+  const selectedBranchName = useMemo(
+    () => (branchId === "all" ? undefined : branches.find((b) => b.id === branchId)?.name),
+    [branchId, branches],
+  );
   const { data: summary, isLoading: isSummaryLoading } = useFinanceSummary(filterParams);
-  const { data: transactionsData, isLoading: isTxLoading } = useFinanceTransactions({ pageSize: 6 });
+  const { data: transactionsData, isLoading: isTxLoading } = useFinanceTransactions({
+    pageSize: 6,
+    branchId: branchId === "all" ? undefined : branchId,
+  });
   const recent = transactionsData?.items.slice(0, 6) ?? [];
+  const activeCurrency = summary?.currency ?? "IRR";
 
   return (
     <div className="space-y-6 animate-fade-in" dir="rtl">
@@ -59,6 +67,9 @@ export default function FinanceOverview() {
               </SelectContent>
             </Select>
             <Button asChild variant="secondary">
+              <Link to="/finance/pos">صندوق‌ها و شیفت POS</Link>
+            </Button>
+            <Button asChild variant="secondary">
               <Link to="/finance/transactions">مشاهده تراکنش‌ها</Link>
             </Button>
           </div>
@@ -79,7 +90,7 @@ export default function FinanceOverview() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <FinanceStatCard
           title="کل درآمد"
-          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.totalIncome) : "—"}
+          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.totalIncome, activeCurrency) : "—"}
           icon={<TrendingUp className="h-5 w-5" />}
           trend={12.4}
           gradient="from-success/15 via-success/5 to-transparent"
@@ -87,7 +98,7 @@ export default function FinanceOverview() {
         />
         <FinanceStatCard
           title="کل هزینه"
-          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.totalExpense) : "—"}
+          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.totalExpense, activeCurrency) : "—"}
           icon={<TrendingDown className="h-5 w-5" />}
           trend={-4.2}
           gradient="from-destructive/15 via-destructive/5 to-transparent"
@@ -95,7 +106,7 @@ export default function FinanceOverview() {
         />
         <FinanceStatCard
           title="سود خالص"
-          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.netProfit) : "—"}
+          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.netProfit, activeCurrency) : "—"}
           icon={<Banknote className="h-5 w-5" />}
           trend={8.7}
           gradient="from-primary/15 via-primary/5 to-transparent"
@@ -103,9 +114,9 @@ export default function FinanceOverview() {
         />
         <FinanceStatCard
           title="موجودی نقد"
-          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.cashOnHand) : "—"}
+          value={isSummaryLoading ? "—" : summary ? formatCurrency(summary.cashOnHand, activeCurrency) : "—"}
           icon={<Wallet className="h-5 w-5" />}
-          hint={summary ? `${summary.branchCount} شعبه فعال` : ""}
+          hint={selectedBranchName ? `فیلتر شعبه: ${selectedBranchName}` : summary ? `${summary.branchCount} شعبه فعال` : ""}
           gradient="from-accent/15 via-accent/5 to-transparent"
           accent="bg-accent/20 text-accent"
         />
@@ -113,8 +124,8 @@ export default function FinanceOverview() {
 
       {/* Charts */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <CashFlowChart filterParams={filterParams} />
-        <BranchComparisonChart />
+        <CashFlowChart filterParams={filterParams} branchName={selectedBranchName} />
+        <BranchComparisonChart filterParams={filterParams} branchName={selectedBranchName} />
       </div>
 
       {/* Action cards */}
@@ -186,7 +197,7 @@ export default function FinanceOverview() {
                   <div className="flex items-center gap-3 shrink-0">
                     <TransactionStatusBadge status={t.status} />
                     <div className={`text-sm font-semibold ${["sale", "refund", "income_other"].includes(t.type) ? "text-success" : "text-destructive"}`}>
-                      {formatCurrency(t.amount)}
+                      {formatCurrency(t.amount, t.currency)}
                     </div>
                   </div>
                 </div>

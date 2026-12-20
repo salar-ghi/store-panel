@@ -55,8 +55,9 @@ export const OrderService = {
    * finance / cashflow modules stay in sync. Credit splits are skipped because
    * no money has actually changed hands yet — they become receivables.
    */
-  syncPaymentsToFinance: async (order: Order, branchId = 'br-1', accountId = 'ac-1') => {
+  syncPaymentsToFinance: async (order: Order, branchId?: string, accountId?: string) => {
     if (!order.payments?.length) return;
+    const resolvedBranchId = branchId ?? order.branchId ?? '';
     await Promise.all(
       order.payments
         .filter((p) => p.method !== 'credit')
@@ -67,8 +68,8 @@ export const OrderService = {
             amount: split.amount,
             currency: 'IRR',
             method: toFinanceMethod(split.method),
-            accountId,
-            branchId,
+            accountId: accountId ?? (split as { financeAccountId?: string }).financeAccountId ?? '',
+            branchId: resolvedBranchId,
             category: 'sales',
             reference: order.id,
             counterparty: order.customer,
@@ -86,8 +87,8 @@ export const OrderService = {
     orderId: string,
     customer: string,
     payload: CreateReturnRequest,
-    branchId = 'br-1',
-    accountId = 'ac-1',
+    branchId?: string,
+    accountId?: string,
   ) => {
     await Promise.all(
       payload.refunds.map((split) =>
@@ -97,8 +98,8 @@ export const OrderService = {
           amount: split.amount,
           currency: 'IRR',
           method: toFinanceMethod(split.method),
-          accountId,
-          branchId,
+          accountId: accountId ?? (split as { financeAccountId?: string }).financeAccountId ?? '',
+          branchId: branchId ?? '',
           category: 'returns',
           reference: orderId,
           counterparty: customer,

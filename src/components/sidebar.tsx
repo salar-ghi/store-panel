@@ -33,7 +33,8 @@ import {
   LayoutGrid,
   ShieldCheck,
   BookOpen,
-  Activity
+  Activity,
+  Monitor
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
@@ -102,6 +103,7 @@ const sidebarItems = [
       { title: "دفتر کل و اسناد دوبل", path: "/finance/ledger", icon: BookOpen },
       { title: "حقوق و دستمزد", path: "/finance/payroll", icon: Banknote },
       { title: "شعبه‌ها و حساب‌ها", path: "/finance/branches", icon: Building2 },
+      { title: "صندوق‌ها و شیفت POS", path: "/finance/pos", icon: Monitor },
       { title: "گزارش‌های مالی", path: "/finance/reports", icon: FileBarChart },
     ]
   },

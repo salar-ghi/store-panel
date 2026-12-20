@@ -1,21 +1,41 @@
+import { useMemo } from "react";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis, Legend } from "recharts";
 import { formatCompact } from "@/services/finance-service";
-import { useFinanceBranchPerformance } from "@/hooks/use-finance";
+import { useFinanceBranchPerformance, FinanceOverviewFilterParams } from "@/hooks/use-finance";
 
-export function BranchComparisonChart() {
-  const { data = [], isLoading } = useFinanceBranchPerformance();
+interface BranchComparisonChartProps {
+  filterParams?: FinanceOverviewFilterParams;
+  branchName?: string;
+}
+
+export function BranchComparisonChart({ filterParams, branchName }: BranchComparisonChartProps) {
+  const { data: rawData = [], isLoading } = useFinanceBranchPerformance(filterParams);
+  const selectedBranchId = filterParams?.branchId;
+
+  const data = useMemo(() => {
+    if (!selectedBranchId || selectedBranchId === "all") return rawData;
+    return rawData.filter((item) => item.branchId === selectedBranchId);
+  }, [rawData, selectedBranchId]);
 
   return (
     <Card className="p-5 border-0 shadow-sm bg-gradient-to-br from-card to-muted/30">
       <div className="mb-4">
-        <h3 className="font-semibold text-lg">عملکرد شعبه‌ها</h3>
-        <p className="text-xs text-muted-foreground">مقایسه درآمد و هزینه شعب</p>
+        <h3 className="font-semibold text-lg">
+          {branchName ? `سود و زیان — ${branchName}` : "عملکرد شعبه‌ها"}
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          {branchName ? "مقایسه درآمد، هزینه و سود خالص شعبه انتخاب‌شده" : "مقایسه درآمد، هزینه و سود شعب"}
+        </p>
       </div>
       <div className="h-72">
         {isLoading ? (
           <Skeleton className="h-full w-full" />
+        ) : data.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-sm text-muted-foreground">
+            داده عملکرد شعبه برای این فیلتر ثبت نشده است.
+          </div>
         ) : (
           <ResponsiveContainer>
             <BarChart data={data}>

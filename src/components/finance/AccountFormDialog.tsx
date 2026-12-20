@@ -133,6 +133,7 @@ export function AccountFormDialog({ open, onOpenChange, defaultBranchId }: Accou
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="IRR">ریال ایران (IRR)</SelectItem>
+                  <SelectItem value="IRT">تومان ایران (IRT)</SelectItem>
                   <SelectItem value="USD">دلار آمریکا (USD)</SelectItem>
                   <SelectItem value="EUR">یورو (EUR)</SelectItem>
                 </SelectContent>

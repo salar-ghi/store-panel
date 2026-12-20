@@ -16,6 +16,17 @@ import {
   CostCenter,
   JournalEntry,
   TrialBalanceItem,
+  CashRegister,
+  CreateCashRegisterRequest,
+  CashierShift,
+  CashierShiftStatus,
+  OpenCashierShiftRequest,
+  CashShiftMovement,
+  CashShiftMovementRequest,
+  CloseCashierShiftRequest,
+  ShiftReport,
+  InterBranchTransfer,
+  CreateInterBranchTransferRequest,
 } from '@/types/finance';
 
 const BASE = '/api/finance';
@@ -283,12 +294,91 @@ export const FinanceService = {
     return safeGet<CashFlowPoint[]>(`${BASE}/cashflow`, [], Object.keys(query).length > 0 ? query : undefined);
   },
 
-  getBranchPerformance: () => safeGet<BranchPerformance[]>(`${BASE}/branch-performance`, []),
+  getBranchPerformance: (params?: { branchId?: string; from?: string; to?: string }) => {
+    const query: Record<string, unknown> = {};
+    if (params?.branchId && params.branchId !== 'all') query.branchId = params.branchId;
+    if (params?.from) query.from = params.from;
+    if (params?.to) query.to = params.to;
+    return safeGet<BranchPerformance[]>(
+      `${BASE}/branch-performance`,
+      [],
+      Object.keys(query).length > 0 ? query : undefined,
+    );
+  },
+
+  // Cash Registers & Cashier Shifts (Physical POS)
+  getRegisters: (branchId?: string) =>
+    safeGet<CashRegister[]>(
+      `${BASE}/registers`,
+      [],
+      branchId && branchId !== 'all' ? { branchId } : undefined,
+    ),
+
+  createRegister: async (input: CreateCashRegisterRequest): Promise<CashRegister> => {
+    const { data } = await apiClient.post<CashRegister>(`${BASE}/registers`, input);
+    return data;
+  },
+
+  updateRegister: async (id: string, patch: Partial<CreateCashRegisterRequest>): Promise<CashRegister | null> => {
+    try {
+      const { data } = await apiClient.put<CashRegister>(`${BASE}/registers/${id}`, patch);
+      return data;
+    } catch {
+      return null;
+    }
+  },
+
+  getShifts: (params?: { branchId?: string; registerId?: string; status?: CashierShiftStatus }) => {
+    const query: Record<string, unknown> = {};
+    if (params?.branchId && params.branchId !== 'all') query.branchId = params.branchId;
+    if (params?.registerId && params.registerId !== 'all') query.registerId = params.registerId;
+    if (params?.status) query.status = params.status;
+    return safeGet<CashierShift[]>(`${BASE}/shifts`, [], Object.keys(query).length > 0 ? query : undefined);
+  },
+
+  openShift: async (input: OpenCashierShiftRequest): Promise<CashierShift> => {
+    const { data } = await apiClient.post<CashierShift>(`${BASE}/shifts/open`, input);
+    return data;
+  },
+
+  recordShiftCashMovement: async (shiftId: string, input: CashShiftMovementRequest): Promise<CashShiftMovement> => {
+    const { data } = await apiClient.post<CashShiftMovement>(`${BASE}/shifts/${shiftId}/cash-movement`, input);
+    return data;
+  },
+
+  getShiftXReport: (shiftId: string) =>
+    apiClient.get<ShiftReport>(`${BASE}/shifts/${shiftId}/x-report`).then((r) => r.data),
+
+  closeShift: async (shiftId: string, input: CloseCashierShiftRequest): Promise<ShiftReport> => {
+    const { data } = await apiClient.post<ShiftReport>(`${BASE}/shifts/${shiftId}/close`, input);
+    return data;
+  },
+
+  reconcileShift: async (shiftId: string): Promise<CashierShift> => {
+    const { data } = await apiClient.post<CashierShift>(`${BASE}/shifts/${shiftId}/reconcile`);
+    return data;
+  },
+
+  // Inter-Branch Transfers
+  getTransfers: (branchId?: string) =>
+    safeGet<InterBranchTransfer[]>(
+      `${BASE}/transfers`,
+      [],
+      branchId && branchId !== 'all' ? { branchId } : undefined,
+    ),
+
+  createTransfer: async (input: CreateInterBranchTransferRequest): Promise<InterBranchTransfer> => {
+    const { data } = await apiClient.post<InterBranchTransfer>(`${BASE}/transfers`, input);
+    return data;
+  },
 };
 
 export const formatCurrency = (n: number, currency = 'IRR') => {
   if (currency === 'IRR') {
     return new Intl.NumberFormat('fa-IR').format(n) + ' ﷼';
+  }
+  if (currency === 'IRT') {
+    return new Intl.NumberFormat('fa-IR').format(n) + ' تومان';
   }
   return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(n);
 };

@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Search, Plus, Edit, Eye, Loader2, Globe, Monitor, Truck, PackageCheck } from "lucide-react";
+import { Search, Plus, Edit, Eye, Loader2, Globe, Monitor, Truck, PackageCheck, Store, Phone, ShoppingBag } from "lucide-react";
 import { useState } from "react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
@@ -23,13 +23,15 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Order } from "@/types/order";
+import { Order, OrderChannel, OrderChannelLabels } from "@/types/order";
 import { OrderFormDialog } from "@/components/orders/OrderFormDialog";
 import { OrderItemsTable } from "@/components/orders/OrderItemsTable";
 import { OrderService } from "@/services/order-service";
 import { ProductService } from "@/services/product-service";
 import { CategoryService } from "@/services/category-service";
 import { BrandService } from "@/services/brand-service";
+import { financeKeys } from "@/hooks/use-finance";
+import { CashRegister } from "@/types/finance";
 
 export default function Orders() {
   const [searchTerm, setSearchTerm] = useState("");
@@ -39,7 +41,7 @@ export default function Orders() {
   const [showViewDialog, setShowViewDialog] = useState(false);
   const [showFormDialog, setShowFormDialog] = useState(false);
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
-  const [channelFilter, setChannelFilter] = useState<"all" | "online" | "panel">("all");
+  const [channelFilter, setChannelFilter] = useState<"all" | OrderChannel>("all");
 
   const queryClient = useQueryClient();
   const refreshOrders = () => queryClient.invalidateQueries({ queryKey: ["orders"] });
@@ -65,8 +67,8 @@ export default function Orders() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const orderChannel = (order: Order): "online" | "panel" =>
-    order.channel === "online" || order.basketId ? "online" : "panel";
+  const orderChannel = (order: Order): OrderChannel =>
+    order.channel ?? (order.basketId ? "online" : "panel");
 
   const filteredOrders = orders.filter(
     (order) =>
@@ -81,22 +83,51 @@ export default function Orders() {
   const channelCounts = {
     all: orders.length,
     online: orders.filter((o) => orderChannel(o) === "online").length,
+    physical_pos: orders.filter((o) => orderChannel(o) === "physical_pos").length,
+    phone: orders.filter((o) => orderChannel(o) === "phone").length,
+    marketplace: orders.filter((o) => orderChannel(o) === "marketplace").length,
     panel: orders.filter((o) => orderChannel(o) === "panel").length,
   };
 
   const getChannelBadge = (order: Order) => {
     const channel = orderChannel(order);
-    return channel === "online" ? (
-      <Badge variant="outline" className="gap-1 bg-info/10 text-info border-info/20">
-        <Globe className="h-3 w-3" />
-        فروشگاه آنلاین
-      </Badge>
-    ) : (
-      <Badge variant="outline" className="gap-1 bg-muted text-muted-foreground border-border">
-        <Monitor className="h-3 w-3" />
-        پنل مدیریت
-      </Badge>
-    );
+    switch (channel) {
+      case "online":
+        return (
+          <Badge variant="outline" className="gap-1 bg-info/10 text-info border-info/20">
+            <Globe className="h-3 w-3" />
+            {OrderChannelLabels.online}
+          </Badge>
+        );
+      case "physical_pos":
+        return (
+          <Badge variant="outline" className="gap-1 bg-success/10 text-success border-success/20">
+            <Store className="h-3 w-3" />
+            {OrderChannelLabels.physical_pos}
+          </Badge>
+        );
+      case "phone":
+        return (
+          <Badge variant="outline" className="gap-1 bg-warning/10 text-warning border-warning/20">
+            <Phone className="h-3 w-3" />
+            {OrderChannelLabels.phone}
+          </Badge>
+        );
+      case "marketplace":
+        return (
+          <Badge variant="outline" className="gap-1 bg-primary/10 text-primary border-primary/20">
+            <ShoppingBag className="h-3 w-3" />
+            {OrderChannelLabels.marketplace}
+          </Badge>
+        );
+      default:
+        return (
+          <Badge variant="outline" className="gap-1 bg-muted text-muted-foreground border-border">
+            <Monitor className="h-3 w-3" />
+            {OrderChannelLabels.panel}
+          </Badge>
+        );
+    }
   };
 
   const handleFulfill = async (order: Order, status: Order["status"], label: string) => {
@@ -162,9 +193,33 @@ export default function Orders() {
         await OrderService.update(editingOrder.id, orderData as any);
         toast.success(`سفارش ${editingOrder.id} ویرایش شد.`);
       } else {
-        const created = await OrderService.create({ ...(orderData as any), channel: "panel" });
-        OrderService.syncPaymentsToFinance(created).catch(() => undefined);
-        toast.success(`سفارش ${created.id} ایجاد شد و تراکنش‌های مالی ثبت شد.`);
+        const created = await OrderService.create({
+          ...(orderData as any),
+          channel: orderData.channel ?? "panel",
+          branchId: orderData.branchId,
+          registerId: orderData.registerId,
+          cashierShiftId: orderData.cashierShiftId,
+        });
+        const registerEntries = queryClient.getQueriesData<CashRegister[]>({
+          queryKey: [...financeKeys.all, "registers"],
+        });
+        const cachedRegisters = registerEntries.flatMap(([, list]) => (Array.isArray(list) ? list : []));
+        const targetRegisterId = created.registerId ?? orderData.registerId;
+        const linkedRegister = targetRegisterId
+          ? cachedRegisters.find((r) => r.id === targetRegisterId)
+          : undefined;
+        const resolvedBranchId = created.branchId ?? orderData.branchId;
+        const hasAnyFinanceAccount =
+          Boolean(linkedRegister?.financeAccountId) ||
+          Boolean(created.payments?.some((p) => (p as { financeAccountId?: string }).financeAccountId));
+        if (resolvedBranchId || hasAnyFinanceAccount) {
+          OrderService.syncPaymentsToFinance(
+            created,
+            resolvedBranchId,
+            linkedRegister?.financeAccountId,
+          ).catch(() => undefined);
+        }
+        toast.success(`سفارش ${created.id} ایجاد شد.`);
       }
       refreshOrders();
     } catch (err: any) {
@@ -240,10 +295,13 @@ export default function Orders() {
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-        <div className="flex items-center gap-1.5 rounded-lg border bg-card p-1">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg border bg-card p-1">
           {([
             { key: "all", label: "همه سفارش‌ها" },
-            { key: "online", label: "فروشگاه آنلاین" },
+            { key: "online", label: "آنلاین" },
+            { key: "physical_pos", label: "حضوری (POS)" },
+            { key: "phone", label: "تلفنی" },
+            { key: "marketplace", label: "مارکت‌پلیس" },
             { key: "panel", label: "پنل مدیریت" },
           ] as const).map((tab) => (
             <Button

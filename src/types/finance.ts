@@ -1,4 +1,4 @@
-export type Currency = "IRR" | "USD" | "EUR";
+export type Currency = "IRR" | "IRT" | "USD" | "EUR";
 
 export type TransactionType =
   | "sale"
@@ -21,7 +21,7 @@ export interface Branch {
   id: string;
   name: string;
   code: string;
-  type: "supermarket" | "chain_store" | "online" | "warehouse";
+  type: "supermarket" | "chain_store" | "hypermarket" | "online" | "warehouse" | "headoffice";
   city?: string;
   manager?: string;
   isActive: boolean;
@@ -181,4 +181,147 @@ export interface TrialBalanceItem {
   turnoverCredit: number; // گردش بستانکار
   closingDebit: number; // مانده بدهکار
   closingCredit: number; // مانده بستانکار
+}
+
+// Multi-Store Physical POS (Cash Registers, Shifts, X/Z-Reports) & Inter-Branch Transfers
+export type CashierShiftStatus = "Open" | "Closed" | "Reconciled";
+export type CashShiftMovementType = "CashIn" | "CashDrop";
+
+export interface CashRegister {
+  id: string;
+  tenantId: string;
+  branchId: string;
+  branchName?: string;
+  name: string;
+  code: string;
+  financeAccountId: string;
+  financeAccountName?: string;
+  isActive: boolean;
+}
+
+export interface CreateCashRegisterRequest {
+  branchId: string;
+  name: string;
+  code: string;
+  financeAccountId: string;
+  isActive?: boolean;
+}
+
+export interface CashierShift {
+  id: string;
+  tenantId: string;
+  registerId: string;
+  registerName?: string;
+  branchId: string;
+  branchName?: string;
+  cashierUserId: string;
+  openedAt: string;
+  closedAt?: string;
+  openingFloat: number;
+  expectedCash: number;
+  countedCash?: number;
+  variance?: number;
+  status: CashierShiftStatus;
+  closingNotes?: string;
+  varianceJournalEntryId?: string;
+}
+
+export interface OpenCashierShiftRequest {
+  registerId: string;
+  cashierUserId?: string;
+  openingFloat: number;
+  currency?: Currency;
+}
+
+export interface CashShiftMovementRequest {
+  type: CashShiftMovementType;
+  amount: number;
+  currency?: Currency;
+  destinationAccountId?: string;
+  reason?: string;
+  performedBy?: string;
+}
+
+export interface CashShiftMovement {
+  id: string;
+  shiftId: string;
+  type: CashShiftMovementType;
+  amount: number;
+  currency: Currency;
+  counterpartyAccountId?: string;
+  journalEntryId?: string;
+  reason?: string;
+  performedBy?: string;
+  occurredAt: string;
+  expectedCashAfter: number;
+}
+
+export interface CloseCashierShiftRequest {
+  countedCash: number;
+  currency?: Currency;
+  closingNotes?: string;
+  closedBy?: string;
+}
+
+export interface ShiftReport {
+  shiftId: string;
+  registerId: string;
+  registerName?: string;
+  branchId: string;
+  branchName?: string;
+  cashierUserId: string;
+  status: CashierShiftStatus;
+  isZReport: boolean;
+  openedAt: string;
+  closedAt?: string;
+  generatedAt: string;
+  orderCount: number;
+  openingFloat: number;
+  cashSales: number;
+  cardPosSales: number;
+  walletSales: number;
+  bankTransferSales: number;
+  creditSales: number;
+  grossSales: number;
+  cashRefunds: number;
+  totalRefunds: number;
+  netSales: number;
+  cashInTotal: number;
+  cashDropTotal: number;
+  expectedCash: number;
+  countedCash?: number;
+  variance?: number;
+  varianceJournalEntryId?: string;
+  closingNotes?: string;
+  currency: Currency;
+  movements: CashShiftMovement[];
+}
+
+export interface CreateInterBranchTransferRequest {
+  sourceAccountId: string;
+  destinationAccountId: string;
+  amount: number;
+  currency?: Currency;
+  transferReference?: string;
+  description?: string;
+  transferDate?: string;
+  idempotencyKey?: string;
+}
+
+export interface InterBranchTransfer {
+  transferReference: string;
+  journalEntryId: string;
+  journalNumber: string;
+  sourceTransactionId: string;
+  destinationTransactionId: string;
+  sourceAccountId: string;
+  sourceBranchId?: string;
+  sourceNewBalance: number;
+  destinationAccountId: string;
+  destinationBranchId?: string;
+  destinationNewBalance: number;
+  amount: number;
+  currency: Currency;
+  transferDate: string;
+  description?: string;
 }
