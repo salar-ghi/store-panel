@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Order, OrderChannel, OrderChannelLabels, OrderItem, validatePosShiftSelection } from "@/types/order";
+import { Order, OrderChannel, OrderChannelLabels, OrderItem, computeOrderTotals, validatePosShiftSelection } from "@/types/order";
 import { Product } from "@/types/product";
 import { Category } from "@/types/category";
 import { Brand } from "@/types/brand";
@@ -100,6 +100,8 @@ export function OrderFormDialog({
   const [availableMap, setAvailableMap] = useState<Record<number, number>>({});
 
   const [discount, setDiscount] = useState<OrderDiscount>({ type: "percent", value: 0 });
+  const [vatRate, setVatRate] = useState<number>(0);
+  const [shippingAmount, setShippingAmount] = useState<number>(0);
   const [payments, setPayments] = useState<PaymentSplit[]>([]);
   const [channel, setChannel] = useState<OrderChannel>("panel");
   const [branchId, setBranchId] = useState<string>("");
@@ -231,6 +233,8 @@ export function OrderFormDialog({
       const firstSpace = order.items.find((i) => i.spaceId)?.spaceId;
       setScopeSpaceId(firstSpace ?? 0);
       setDiscount(order.discount ?? { type: "percent", value: 0 });
+      setVatRate(order.vatRate ?? 0);
+      setShippingAmount(order.shippingAmount ?? 0);
       setPayments(order.payments ?? []);
       setChannel(order.channel ?? (order.basketId ? "online" : "panel"));
       setBranchId(order.branchId ?? "");
@@ -244,6 +248,8 @@ export function OrderFormDialog({
       setSelectedItems(new Map());
       setScopeSpaceId(0);
       setDiscount({ type: "percent", value: 0 });
+      setVatRate(0);
+      setShippingAmount(0);
       setPayments([]);
       setChannel("panel");
       setBranchId("");
@@ -314,7 +320,12 @@ export function OrderFormDialog({
 
   const subtotal = orderItems.reduce((sum, item) => sum + item.totalPrice, 0);
   const discountAmount = computeDiscountAmount(subtotal, discount);
-  const finalTotal = Math.max(0, subtotal - discountAmount);
+  const { vatAmount, shippingAmount: normalizedShipping, finalTotal } = computeOrderTotals({
+    subtotal,
+    discountAmount,
+    vatRate,
+    shippingAmount,
+  });
   const allocated = payments.reduce((s, p) => s + (p.amount || 0), 0);
   const paymentStatus = computePaymentStatus(finalTotal, payments);
 
@@ -460,6 +471,9 @@ export function OrderFormDialog({
       total: subtotal,
       discount,
       discountAmount,
+      vatRate,
+      vatAmount,
+      shippingAmount: normalizedShipping,
       finalTotal,
       payments,
       paymentStatus,
@@ -745,6 +759,10 @@ export function OrderFormDialog({
               subtotal={subtotal}
               discount={discount}
               onDiscountChange={setDiscount}
+              vatRate={vatRate}
+              onVatRateChange={setVatRate}
+              shippingAmount={shippingAmount}
+              onShippingAmountChange={setShippingAmount}
               payments={payments}
               onPaymentsChange={setPayments}
               items={orderItems}
@@ -824,12 +842,22 @@ export function OrderFormDialog({
               </p>
               <div className="space-y-1 text-sm">
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">جمع اقلام</span>
+                  <span className="text-muted-foreground">جمع اقلام (Subtotal)</span>
                   <span className="tabular-nums">{formatPrice(subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-destructive">
-                  <span>تخفیف</span>
+                  <span>تخفیف (Discount)</span>
                   <span className="tabular-nums">- {formatPrice(discountAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">
+                    مالیات بر ارزش افزوده{vatRate > 0 ? ` (${vatRate}%)` : ""}
+                  </span>
+                  <span className="tabular-nums">+ {formatPrice(vatAmount)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">هزینه ارسال (Shipping)</span>
+                  <span className="tabular-nums">+ {formatPrice(normalizedShipping)}</span>
                 </div>
                 <div className="flex justify-between border-t pt-1 text-base font-bold">
                   <span>مبلغ قابل پرداخت</span>

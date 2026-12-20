@@ -51,6 +51,28 @@ export function validatePosShiftSelection(input: {
   return null;
 }
 
+export function computeOrderTotals(input: {
+  subtotal: number;
+  discountAmount: number;
+  vatRate?: number;
+  shippingAmount?: number;
+}): {
+  taxableBase: number;
+  vatRate: number;
+  vatAmount: number;
+  shippingAmount: number;
+  finalTotal: number;
+} {
+  const subtotal = Math.max(0, Number(input.subtotal) || 0);
+  const discountAmount = Math.max(0, Math.min(subtotal, Number(input.discountAmount) || 0));
+  const taxableBase = Math.max(0, subtotal - discountAmount);
+  const vatRate = Math.max(0, Math.min(100, Number(input.vatRate) || 0));
+  const vatAmount = vatRate > 0 ? Math.round((taxableBase * vatRate) / 100) : 0;
+  const shippingAmount = Math.max(0, Math.round(Number(input.shippingAmount) || 0));
+  const finalTotal = Math.max(0, taxableBase + vatAmount + shippingAmount);
+  return { taxableBase, vatRate, vatAmount, shippingAmount, finalTotal };
+}
+
 export interface Order {
   id: string;
   /** Linked user id (when picked from existing users). */
@@ -64,7 +86,13 @@ export interface Order {
   /** Discount applied to the whole order. */
   discount?: OrderDiscount;
   discountAmount?: number;
-  /** total - discountAmount. */
+  /** VAT percentage (0..100) applied on (total - discountAmount). */
+  vatRate?: number;
+  /** Computed VAT / tax amount. */
+  vatAmount?: number;
+  /** Shipping / delivery fee. */
+  shippingAmount?: number;
+  /** (total - discountAmount) + vatAmount + shippingAmount. */
   finalTotal?: number;
   payments?: PaymentSplit[];
   paymentStatus?: PaymentStatus;
@@ -88,6 +116,9 @@ export interface CreateOrderRequest {
   items: Omit<OrderItem, 'id'>[];
   discount?: OrderDiscount;
   discountAmount?: number;
+  vatRate?: number;
+  vatAmount?: number;
+  shippingAmount?: number;
   total: number;
   finalTotal: number;
   payments: PaymentSplit[];

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,10 +78,15 @@ export default function InventoryInputs() {
             تاریخچه کامل شارژ‌های موجودی. هر ورود کالا با شماره سری، قیمت خرید و فروش خاص خود ثبت می‌شود.
           </p>
         </div>
-        <Button onClick={() => setDialogOpen(true)} size="lg" className="gap-2 shadow-md">
-          <PackagePlus className="h-5 w-5" />
-          ثبت ورود کالا
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" asChild>
+            <Link to="/finance/payables">بدهی تامین‌کنندگان</Link>
+          </Button>
+          <Button onClick={() => setDialogOpen(true)} size="lg" className="gap-2 shadow-md">
+            <PackagePlus className="h-5 w-5" />
+            ثبت ورود کالا
+          </Button>
+        </div>
       </div>
 
       {/* KPI summary */}
@@ -176,19 +182,20 @@ export default function InventoryInputs() {
                   <TableHead>قیمت خرید</TableHead>
                   <TableHead>قیمت فروش</TableHead>
                   <TableHead>تاریخ ورود</TableHead>
+                  <TableHead>روش تسویه / فاکتور</TableHead>
                   <TableHead>انقضا</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {isLoading ? (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-10">
+                    <TableCell colSpan={10} className="text-center py-10">
                       <Loader2 className="h-5 w-5 animate-spin inline text-muted-foreground" />
                     </TableCell>
                   </TableRow>
                 ) : filtered.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={9} className="text-center py-10 text-muted-foreground">
+                    <TableCell colSpan={10} className="text-center py-10 text-muted-foreground">
                       هیچ ورودی‌ای یافت نشد
                     </TableCell>
                   </TableRow>
@@ -199,7 +206,7 @@ export default function InventoryInputs() {
                       <TableCell>{r.productName ?? `#${r.productId}`}</TableCell>
                       <TableCell>{r.supplierName ?? '—'}</TableCell>
                       <TableCell className="text-xs">
-                        {[r.spaceName, r.zoneName, r.shelfCode].filter(Boolean).join(' / ') || '—'}
+                        {[r.branchName, r.spaceName, r.zoneName, r.shelfCode].filter(Boolean).join(' / ') || '—'}
                       </TableCell>
                       <TableCell>
                         <Badge variant="secondary">{toPersianDigits(r.quantity)}</Badge>
@@ -208,6 +215,29 @@ export default function InventoryInputs() {
                       <TableCell>{formatNumber(r.salePrice)}</TableCell>
                       <TableCell className="text-xs">
                         {r.receivedDate ? new Date(r.receivedDate).toLocaleDateString('fa-IR') : '—'}
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {r.paymentMode === 'supplier_credit' ? (
+                          <div className="space-y-0.5">
+                            <Badge variant="outline" className="bg-warning/10 text-warning border-warning/20">
+                              اعتباری / نسیه
+                            </Badge>
+                            {r.invoiceNumber && (
+                              <div className="text-[11px] text-muted-foreground font-mono">{r.invoiceNumber}</div>
+                            )}
+                            {r.dueDate && (
+                              <div className="text-[11px] text-muted-foreground">
+                                سررسید: {new Date(r.dueDate).toLocaleDateString('fa-IR')}
+                              </div>
+                            )}
+                          </div>
+                        ) : r.paymentMode === 'paid_now' ? (
+                          <Badge variant="outline" className="bg-success/10 text-success border-success/20">
+                            نقدی/بانکی
+                          </Badge>
+                        ) : (
+                          '—'
+                        )}
                       </TableCell>
                       <TableCell className="text-xs">
                         {r.expiryDate ? new Date(r.expiryDate).toLocaleDateString('fa-IR') : '—'}

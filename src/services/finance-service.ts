@@ -27,6 +27,16 @@ import {
   ShiftReport,
   InterBranchTransfer,
   CreateInterBranchTransferRequest,
+  ArApStatus,
+  ReceivableFilters,
+  ReceivableItem,
+  SettleReceivablePayload,
+  PayableFilters,
+  PayableItem,
+  PayPayablePayload,
+  FinancialStatementParams,
+  IncomeStatement,
+  BalanceSheet,
 } from '@/types/finance';
 
 const BASE = '/api/finance';
@@ -371,7 +381,110 @@ export const FinanceService = {
     const { data } = await apiClient.post<InterBranchTransfer>(`${BASE}/transfers`, input);
     return data;
   },
+
+  // Customer Receivables (AR)
+  getReceivables: (filters?: ReceivableFilters) => {
+    const query = buildQueryParams(filters as Record<string, unknown> | undefined);
+    return safeGet<ReceivableItem[]>(`${BASE}/receivables`, [], query);
+  },
+
+  settleReceivable: async (id: string, payload: SettleReceivablePayload): Promise<ReceivableItem> => {
+    const { data } = await apiClient.post<ReceivableItem>(`${BASE}/receivables/${id}/settle`, payload);
+    return data;
+  },
+
+  // Supplier Payables (AP)
+  getPayables: (filters?: PayableFilters) => {
+    const query = buildQueryParams(filters as Record<string, unknown> | undefined);
+    return safeGet<PayableItem[]>(`${BASE}/payables`, [], query);
+  },
+
+  payPayable: async (id: string, payload: PayPayablePayload): Promise<PayableItem> => {
+    const { data } = await apiClient.post<PayableItem>(`${BASE}/payables/${id}/pay`, payload);
+    return data;
+  },
+
+  // Real Financial Statements (Income Statement & Balance Sheet)
+  getIncomeStatement: (params?: FinancialStatementParams) => {
+    const query = buildQueryParams(params as Record<string, unknown> | undefined);
+    return safeGet<IncomeStatement>(
+      `${BASE}/reports/income-statement`,
+      {
+        currency: 'IRR',
+        grossSales: 0,
+        salesReturns: 0,
+        salesDiscounts: 0,
+        netSales: 0,
+        cogs: 0,
+        grossProfit: 0,
+        grossMarginPercent: 0,
+        otherIncome: 0,
+        operatingExpenses: 0,
+        operatingExpenseLines: [],
+        taxExpense: 0,
+        netProfit: 0,
+        netMarginPercent: 0,
+      },
+      query,
+    );
+  },
+
+  getBalanceSheet: (params?: FinancialStatementParams) => {
+    const query = buildQueryParams(params as Record<string, unknown> | undefined);
+    return safeGet<BalanceSheet>(
+      `${BASE}/reports/balance-sheet`,
+      {
+        currency: 'IRR',
+        assets: [],
+        totalAssets: 0,
+        liabilities: [],
+        totalLiabilities: 0,
+        equity: [],
+        totalEquity: 0,
+        totalLiabilitiesAndEquity: 0,
+        difference: 0,
+        isBalanced: true,
+      },
+      query,
+    );
+  },
 };
+
+function buildQueryParams(params?: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (!params) return undefined;
+  const query: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '' || v === 'all') continue;
+    query[k] = v;
+  }
+  return Object.keys(query).length > 0 ? query : undefined;
+}
+
+export function normalizeArApStatus(
+  rawStatus?: string,
+  dueDate?: string,
+  remainingAmount?: number,
+  paidAmount?: number,
+  isOverdueFlag?: boolean,
+): ArApStatus {
+  const s = (rawStatus ?? '').trim().toLowerCase();
+  if (s === 'settled' || s === 'paid' || s === 'closed' || (typeof remainingAmount === 'number' && remainingAmount <= 0)) {
+    return 'settled';
+  }
+  if (s === 'overdue' || isOverdueFlag) {
+    return 'overdue';
+  }
+  if (dueDate) {
+    const due = new Date(dueDate).getTime();
+    if (!Number.isNaN(due) && due < Date.now() && (remainingAmount === undefined || remainingAmount > 0)) {
+      return 'overdue';
+    }
+  }
+  if (s === 'partial' || s === 'partiallypaid' || s === 'partially_paid' || (typeof paidAmount === 'number' && paidAmount > 0)) {
+    return 'partial';
+  }
+  return 'open';
+}
 
 export const formatCurrency = (n: number, currency = 'IRR') => {
   if (currency === 'IRR') {

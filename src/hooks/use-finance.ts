@@ -18,6 +18,15 @@ import {
   CloseCashierShiftRequest,
   InterBranchTransfer,
   CreateInterBranchTransferRequest,
+  ReceivableFilters,
+  ReceivableItem,
+  SettleReceivablePayload,
+  PayableFilters,
+  PayableItem,
+  PayPayablePayload,
+  FinancialStatementParams,
+  IncomeStatement,
+  BalanceSheet,
 } from "@/types/finance";
 
 export interface TransactionQueryParams {
@@ -55,6 +64,10 @@ export const financeKeys = {
   shifts: (params?: { branchId?: string; registerId?: string; status?: CashierShiftStatus }) =>
     [...financeKeys.all, "shifts", params ?? {}] as const,
   transfers: (branchId?: string) => [...financeKeys.all, "transfers", branchId ?? "all"] as const,
+  receivables: (filters?: ReceivableFilters) => [...financeKeys.all, "receivables", filters ?? {}] as const,
+  payables: (filters?: PayableFilters) => [...financeKeys.all, "payables", filters ?? {}] as const,
+  incomeStatement: (params?: FinancialStatementParams) => [...financeKeys.all, "incomeStatement", params ?? {}] as const,
+  balanceSheet: (params?: FinancialStatementParams) => [...financeKeys.all, "balanceSheet", params ?? {}] as const,
 };
 
 function normalizeOverviewParams(params?: FinanceOverviewFilterParams | string): FinanceOverviewFilterParams | undefined {
@@ -381,6 +394,76 @@ export function useCreateTransfer() {
     onSuccess: () => {
       invalidateFinancePos(queryClient);
     },
+  });
+}
+
+// Invalidation helper for AR/AP settlements and financial statements
+export function invalidateFinanceLedgerAndStatements(queryClient: ReturnType<typeof useQueryClient>) {
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "receivables"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "payables"] });
+  queryClient.invalidateQueries({ queryKey: financeKeys.accounts() });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "journalEntries"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "chartOfAccounts"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "trialBalance"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "incomeStatement"] });
+  queryClient.invalidateQueries({ queryKey: [...financeKeys.all, "balanceSheet"] });
+  invalidateFinanceTransactions(queryClient);
+}
+
+// Customer Receivables (AR)
+export function useFinanceReceivables(filters?: ReceivableFilters, options?: { enabled?: boolean }) {
+  return useQuery<ReceivableItem[]>({
+    queryKey: financeKeys.receivables(filters),
+    queryFn: () => FinanceService.getReceivables(filters),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useSettleReceivable() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: SettleReceivablePayload }) =>
+      FinanceService.settleReceivable(id, payload),
+    onSuccess: () => {
+      invalidateFinanceLedgerAndStatements(queryClient);
+    },
+  });
+}
+
+// Supplier Payables (AP)
+export function useFinancePayables(filters?: PayableFilters, options?: { enabled?: boolean }) {
+  return useQuery<PayableItem[]>({
+    queryKey: financeKeys.payables(filters),
+    queryFn: () => FinanceService.getPayables(filters),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function usePayPayable() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: PayPayablePayload }) =>
+      FinanceService.payPayable(id, payload),
+    onSuccess: () => {
+      invalidateFinanceLedgerAndStatements(queryClient);
+    },
+  });
+}
+
+// Real Financial Statements
+export function useIncomeStatement(params?: FinancialStatementParams, options?: { enabled?: boolean }) {
+  return useQuery<IncomeStatement>({
+    queryKey: financeKeys.incomeStatement(params),
+    queryFn: () => FinanceService.getIncomeStatement(params),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+export function useBalanceSheet(params?: FinancialStatementParams, options?: { enabled?: boolean }) {
+  return useQuery<BalanceSheet>({
+    queryKey: financeKeys.balanceSheet(params),
+    queryFn: () => FinanceService.getBalanceSheet(params),
+    enabled: options?.enabled ?? true,
   });
 }
 

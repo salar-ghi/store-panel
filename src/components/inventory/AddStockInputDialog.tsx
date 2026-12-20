@@ -8,7 +8,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, PackagePlus, Search, Calendar as CalendarIcon, AlertTriangle } from 'lucide-react';
+import { Plus, PackagePlus, Search, Calendar as CalendarIcon, AlertTriangle, Wallet, FileSpreadsheet } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -25,9 +25,11 @@ import { ProductService } from '@/services/product-service';
 import { SupplierService } from '@/services/supplier-service';
 import { StorageService } from '@/services/storage-service';
 import { InventoryInputService } from '@/services/inventory-input-service';
-import { CreateStockInputRequest } from '@/types/inventory-input';
+import { CreateStockInputRequest, StockInputPaymentMode } from '@/types/inventory-input';
 import { toPersianDigits } from '@/lib/persian-date';
 import { formatPrice } from '@/lib/format';
+import { useFinanceAccounts, useFinanceBranches, invalidateFinanceLedgerAndStatements } from '@/hooks/use-finance';
+import { cn } from '@/lib/utils';
 
 // Currency options — identical list/labels to the product form so the two
 // modules never contradict each other.
@@ -43,23 +45,69 @@ const currencies = [
 const currencyShort = (code?: string) =>
   currencies.find((c) => c.value === (code || 'IRT'))?.short || 'تومان';
 
-const schema = z.object({
-  productId: z.coerce.number().int().positive({ message: 'محصول را انتخاب کنید' }),
-  sku: z.string().min(1, { message: 'کد کالا (SKU) الزامی است' }),
-  locationNote: z.string().min(1, { message: 'توضیح محل نگهداری الزامی است' }),
-  batchNumber: z.string().min(2, { message: 'شماره سری الزامی است' }),
-  quantity: z.coerce.number().positive({ message: 'تعداد باید بیشتر از صفر باشد' }),
-  costPrice: z.coerce.number().nonnegative({ message: 'قیمت خرید نمی‌تواند منفی باشد' }),
-  salePrice: z.coerce.number().nonnegative({ message: 'قیمت فروش نمی‌تواند منفی باشد' }),
-  currency: z.string().default('IRR'),
-  supplierId: z.coerce.number().int().positive().optional(),
-  spaceId: z.coerce.number().int().positive().optional(),
-  zoneId: z.coerce.number().int().positive().optional(),
-  shelfId: z.coerce.number().int().positive().optional(),
-  receivedDate: z.date({ required_error: 'تاریخ ورود الزامی است' }),
-  expiryDate: z.date().optional(),
-  notes: z.string().optional(),
-});
+const schema = z
+  .object({
+    productId: z.coerce.number().int().positive({ message: 'محصول را انتخاب کنید' }),
+    sku: z.string().min(1, { message: 'کد کالا (SKU) الزامی است' }),
+    locationNote: z.string().min(1, { message: 'توضیح محل نگهداری الزامی است' }),
+    batchNumber: z.string().min(2, { message: 'شماره سری الزامی است' }),
+    quantity: z.coerce.number().positive({ message: 'تعداد باید بیشتر از صفر باشد' }),
+    costPrice: z.coerce.number().nonnegative({ message: 'قیمت خرید نمی‌تواند منفی باشد' }),
+    salePrice: z.coerce.number().nonnegative({ message: 'قیمت فروش نمی‌تواند منفی باشد' }),
+    currency: z.string().default('IRR'),
+    supplierId: z.coerce.number().int().positive().optional(),
+    spaceId: z.coerce.number().int().positive().optional(),
+    zoneId: z.coerce.number().int().positive().optional(),
+    shelfId: z.coerce.number().int().positive().optional(),
+    paymentMode: z.enum(['paid_now', 'supplier_credit']).default('paid_now'),
+    branchId: z.string().optional(),
+    financeAccountId: z.string().optional(),
+    dueDate: z.date().optional(),
+    invoiceNumber: z.string().optional(),
+    receivedDate: z.date({ required_error: 'تاریخ ورود الزامی است' }),
+    expiryDate: z.date().optional(),
+    notes: z.string().optional(),
+  })
+  .superRefine((values, ctx) => {
+    if (values.paymentMode === 'paid_now') {
+      if (!values.branchId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['branchId'],
+          message: 'برای پرداخت نقدی/بانکی انتخاب شعبه الزامی است',
+        });
+      }
+      if (!values.financeAccountId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['financeAccountId'],
+          message: 'برای پرداخت نقدی/بانکی انتخاب حساب مالی الزامی است',
+        });
+      }
+    } else if (values.paymentMode === 'supplier_credit') {
+      if (!values.supplierId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['supplierId'],
+          message: 'برای خرید اعتباری/نسیه انتخاب تامین‌کننده الزامی است',
+        });
+      }
+      if (!values.dueDate) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['dueDate'],
+          message: 'برای خرید اعتباری تاریخ سررسید الزامی است',
+        });
+      }
+      if (!values.invoiceNumber?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['invoiceNumber'],
+          message: 'شماره فاکتور تامین‌کننده الزامی است',
+        });
+      }
+    }
+  });
 
 type FormValues = z.infer<typeof schema>;
 
@@ -92,6 +140,9 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
     enabled: open,
   });
 
+  const { data: branches = [] } = useFinanceBranches({ enabled: open });
+  const { data: financeAccounts = [] } = useFinanceAccounts();
+
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
@@ -103,6 +154,10 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
       costPrice: 0,
       salePrice: 0,
       currency: 'IRT',
+      paymentMode: 'paid_now',
+      branchId: '',
+      financeAccountId: '',
+      invoiceNumber: '',
       receivedDate: new Date(),
       notes: '',
     },
@@ -111,6 +166,19 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
   const watchedProductId = form.watch('productId');
   const watchedSpaceId = form.watch('spaceId');
   const watchedZoneId = form.watch('zoneId');
+  const watchedPaymentMode = form.watch('paymentMode') as StockInputPaymentMode;
+  const watchedBranchId = form.watch('branchId');
+  const watchedQty = form.watch('quantity') || 0;
+  const watchedCostPrice = form.watch('costPrice') || 0;
+  const totalPurchaseValue = Math.round(watchedQty * watchedCostPrice);
+
+  const availableAccounts = useMemo(
+    () =>
+      financeAccounts.filter(
+        (a) => a.isActive !== false && (!watchedBranchId || !a.branchId || a.branchId === watchedBranchId),
+      ),
+    [financeAccounts, watchedBranchId],
+  );
 
   const { data: zones = [] } = useQuery({
     queryKey: ['storage', 'zones', watchedSpaceId],
@@ -149,6 +217,10 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
         costPrice: 0,
         salePrice: 0,
         currency: 'IRT',
+        paymentMode: 'paid_now',
+        branchId: '',
+        financeAccountId: '',
+        invoiceNumber: '',
         receivedDate: new Date(),
         notes: '',
       });
@@ -198,6 +270,7 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
       qc.invalidateQueries({ queryKey: ['stock-inputs', 'recent'] });
       qc.invalidateQueries({ queryKey: ['stock-inputs', 'expiring'] });
       qc.invalidateQueries({ queryKey: ['products'] });
+      invalidateFinanceLedgerAndStatements(qc);
       onOpenChange(false);
     },
     onError: (err: any) => {
@@ -219,6 +292,14 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
       spaceId: values.spaceId,
       zoneId: values.zoneId,
       shelfId: values.shelfId,
+      paymentMode: values.paymentMode,
+      branchId: values.branchId || undefined,
+      financeAccountId: values.paymentMode === 'paid_now' ? values.financeAccountId || undefined : undefined,
+      dueDate: values.paymentMode === 'supplier_credit' && values.dueDate ? values.dueDate.toISOString() : undefined,
+      invoiceNumber:
+        values.paymentMode === 'supplier_credit' && values.invoiceNumber?.trim()
+          ? values.invoiceNumber.trim()
+          : undefined,
       receivedDate: values.receivedDate.toISOString(),
       expiryDate: values.expiryDate?.toISOString(),
       notes: values.notes,
@@ -658,6 +739,205 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
                     </FormItem>
                   )}
                 />
+              </CardContent>
+            </Card>
+
+            {/* Financial Settlement / Payment Mode */}
+            <Card className="border-r-4 border-r-emerald-500/70">
+              <CardContent className="pt-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-base font-medium">۴. روش تسویه مالی خرید</div>
+                  <Badge variant="outline" className="font-semibold tabular-nums">
+                    ارزش کل خرید: {formatPrice(totalPurchaseValue, currencyLabel)}
+                  </Badge>
+                </div>
+
+                <FormField
+                  control={form.control}
+                  name="paymentMode"
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            field.onChange('paid_now');
+                            form.setValue('dueDate', undefined);
+                            form.setValue('invoiceNumber', '');
+                          }}
+                          className={cn(
+                            'flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all',
+                            field.value === 'paid_now'
+                              ? 'border-primary bg-primary/5 shadow-sm'
+                              : 'border-border hover:border-primary/40 bg-card',
+                          )}
+                        >
+                          <Wallet className="h-5 w-5 text-primary mt-0.5 shrink-0" />
+                          <div>
+                            <div className="font-medium text-sm">پرداخت نقدی/بانکی (Paid Now)</div>
+                            <div className="text-xs text-muted-foreground mt-0.5">
+                              کسر مستقیم از حساب مالی شعبه و ثبت سند خرید
+                            </div>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            field.onChange('supplier_credit');
+                            form.setValue('financeAccountId', '');
+                          }}
+                          className={cn(
+                            'flex items-start gap-3 rounded-xl border p-3.5 text-right transition-all',
+                            field.value === 'supplier_credit'
+                              ? 'border-warning bg-warning/5 shadow-sm'
+                              : 'border-border hover:border-warning/40 bg-card',
+                          )}
+                        >
+                          <FileSpreadsheet className="h-5 w-5 text-warning mt-0.5 shrink-0" />
+                          <div>
+                            <div className="font-medium text-sm">خرید اعتباری/نسیه از تامین‌کننده</div>
+                            <div className="text-xs text-muted-foreground mt-0.5">
+                              ایجاد بدهی پرداختنی (AP) با تاریخ سررسید و شماره فاکتور
+                            </div>
+                          </div>
+                        </button>
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {watchedPaymentMode === 'paid_now' ? (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="branchId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>شعبه *</FormLabel>
+                          <Select
+                            onValueChange={(v) => {
+                              field.onChange(v);
+                              form.setValue('financeAccountId', '');
+                            }}
+                            value={field.value || undefined}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="انتخاب شعبه" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              {branches.map((b) => (
+                                <SelectItem key={b.id} value={b.id}>
+                                  {b.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name="financeAccountId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>حساب مالی پرداخت‌کننده *</FormLabel>
+                          <Select
+                            onValueChange={field.onChange}
+                            value={field.value || undefined}
+                            disabled={!watchedBranchId}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue
+                                  placeholder={watchedBranchId ? 'انتخاب حساب مالی' : 'ابتدا شعبه را انتخاب کنید'}
+                                />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              {availableAccounts.map((a) => (
+                                <SelectItem key={a.id} value={a.id}>
+                                  {a.name} ({a.currency})
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <FormField
+                      control={form.control}
+                      name="branchId"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>شعبه (اختیاری)</FormLabel>
+                          <Select
+                            onValueChange={(v) => field.onChange(v === 'none' ? '' : v)}
+                            value={field.value || 'none'}
+                          >
+                            <FormControl>
+                              <SelectTrigger>
+                                <SelectValue placeholder="انتخاب شعبه" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="none">مرکزی / سراسری</SelectItem>
+                              {branches.map((b) => (
+                                <SelectItem key={b.id} value={b.id}>
+                                  {b.name}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name="invoiceNumber"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>شماره فاکتور *</FormLabel>
+                          <FormControl>
+                            <Input placeholder="INV-1405-001" dir="ltr" {...field} />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name="dueDate"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel className="flex items-center gap-1.5">
+                            <CalendarIcon className="h-4 w-4 text-warning" />
+                            تاریخ سررسید *
+                          </FormLabel>
+                          <FormControl>
+                            <PersianDatePicker
+                              value={field.value}
+                              onChange={field.onChange}
+                              placeholder="انتخاب تاریخ سررسید"
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+                )}
               </CardContent>
             </Card>
 

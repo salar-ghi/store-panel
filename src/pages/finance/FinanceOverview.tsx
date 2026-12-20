@@ -1,5 +1,5 @@
 import { useState, useMemo } from "react";
-import { Wallet, TrendingUp, TrendingDown, Banknote, Clock, CalendarClock, Building2, Sparkles, Zap, ShieldCheck } from "lucide-react";
+import { Wallet, TrendingUp, TrendingDown, Banknote, Clock, CalendarClock, Building2, Sparkles, Zap, ShieldCheck, HandCoins, FileSpreadsheet } from "lucide-react";
 import { FinanceStatCard } from "@/components/finance/FinanceStatCard";
 import { CashFlowChart } from "@/components/finance/CashFlowChart";
 import { BranchComparisonChart } from "@/components/finance/BranchComparisonChart";
@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatCurrency } from "@/services/finance-service";
-import { useFinanceBranches, useFinanceSummary, useFinanceTransactions, FinanceOverviewFilterParams } from "@/hooks/use-finance";
+import { useFinanceBranches, useFinanceSummary, useFinanceTransactions, useFinanceReceivables, useFinancePayables, FinanceOverviewFilterParams } from "@/hooks/use-finance";
 import { TransactionStatusBadge, TransactionTypeBadge } from "@/components/finance/TransactionBadges";
 import { Link } from "react-router-dom";
 
@@ -35,8 +35,22 @@ export default function FinanceOverview() {
     pageSize: 6,
     branchId: branchId === "all" ? undefined : branchId,
   });
+  const { data: receivables = [] } = useFinanceReceivables({
+    branchId: branchId === "all" ? undefined : branchId,
+  });
+  const { data: payables = [] } = useFinancePayables({
+    branchId: branchId === "all" ? undefined : branchId,
+  });
   const recent = transactionsData?.items.slice(0, 6) ?? [];
   const activeCurrency = summary?.currency ?? "IRR";
+  const openReceivablesTotal = useMemo(
+    () => receivables.reduce((s, r) => s + Math.max(0, r.remainingAmount || 0), 0),
+    [receivables],
+  );
+  const openPayablesTotal = useMemo(
+    () => payables.reduce((s, p) => s + Math.max(0, p.remainingAmount || 0), 0),
+    [payables],
+  );
 
   return (
     <div className="space-y-6 animate-fade-in" dir="rtl">
@@ -129,7 +143,7 @@ export default function FinanceOverview() {
       </div>
 
       {/* Action cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card className="p-5 border-0 bg-gradient-to-br from-warning/10 to-transparent">
           <div className="flex items-center gap-3 mb-2">
             <div className="h-10 w-10 rounded-xl bg-warning/20 text-warning flex items-center justify-center"><Clock className="h-5 w-5" /></div>
@@ -152,6 +166,30 @@ export default function FinanceOverview() {
           </div>
           <Button size="sm" variant="outline" asChild className="w-full mt-2">
             <Link to="/finance/bills">مدیریت قبوض</Link>
+          </Button>
+        </Card>
+        <Card className="p-5 border-0 bg-gradient-to-br from-success/10 to-transparent">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="h-10 w-10 rounded-xl bg-success/20 text-success flex items-center justify-center"><HandCoins className="h-5 w-5" /></div>
+            <div className="min-w-0">
+              <div className="text-sm text-muted-foreground">نسیه مشتریان (AR)</div>
+              <div className="text-base font-bold truncate tabular-nums">{formatCurrency(openReceivablesTotal, activeCurrency)}</div>
+            </div>
+          </div>
+          <Button size="sm" variant="outline" asChild className="w-full mt-2">
+            <Link to="/finance/receivables">مدیریت مطالبات</Link>
+          </Button>
+        </Card>
+        <Card className="p-5 border-0 bg-gradient-to-br from-destructive/10 to-transparent">
+          <div className="flex items-center gap-3 mb-2">
+            <div className="h-10 w-10 rounded-xl bg-destructive/20 text-destructive flex items-center justify-center"><FileSpreadsheet className="h-5 w-5" /></div>
+            <div className="min-w-0">
+              <div className="text-sm text-muted-foreground">بدهی تامین‌کنندگان (AP)</div>
+              <div className="text-base font-bold truncate tabular-nums">{formatCurrency(openPayablesTotal, activeCurrency)}</div>
+            </div>
+          </div>
+          <Button size="sm" variant="outline" asChild className="w-full mt-2">
+            <Link to="/finance/payables">مدیریت بدهی‌ها</Link>
           </Button>
         </Card>
         <Card className="p-5 border-0 bg-gradient-to-br from-primary/10 to-transparent">

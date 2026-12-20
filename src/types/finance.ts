@@ -325,3 +325,144 @@ export interface InterBranchTransfer {
   transferDate: string;
   description?: string;
 }
+
+// Customer Receivables (AR), Supplier Payables (AP) & Financial Statements
+export type ArApStatus = "open" | "partial" | "overdue" | "settled";
+
+export const arApStatusLabels: Record<ArApStatus, string> = {
+  open: "باز",
+  partial: "پرداخت جزئی",
+  overdue: "سررسید گذشته",
+  settled: "تسویه‌شده",
+};
+
+export interface ReceivableFilters {
+  branchId?: string;
+  customerId?: string;
+  status?: string;
+  search?: string;
+  overdueOnly?: boolean;
+  from?: string;
+  to?: string;
+}
+
+export interface ReceivableItem {
+  id: string;
+  code?: string;
+  orderId?: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  branchId?: string;
+  branchName?: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  currency: Currency;
+  issueDate?: string;
+  dueDate?: string;
+  status: string;
+  isOverdue?: boolean;
+  notes?: string;
+}
+
+export interface SettleReceivablePayload {
+  amount: number;
+  financeAccountId: string;
+  paymentMethod: PaymentMethod;
+  currency?: Currency;
+  reference?: string;
+  note?: string;
+  paidAt?: string;
+}
+
+export interface PayableFilters {
+  branchId?: string;
+  supplierId?: string;
+  status?: string;
+  search?: string;
+  overdueOnly?: boolean;
+  from?: string;
+  to?: string;
+}
+
+export interface PayableItem {
+  id: string;
+  code?: string;
+  stockInputId?: number;
+  invoiceNumber?: string;
+  supplierId?: string | number;
+  supplierName: string;
+  branchId?: string;
+  branchName?: string;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  currency: Currency;
+  issueDate?: string;
+  dueDate?: string;
+  status: string;
+  isOverdue?: boolean;
+  notes?: string;
+}
+
+export interface PayPayablePayload {
+  amount: number;
+  financeAccountId: string;
+  paymentMethod: PaymentMethod;
+  currency?: Currency;
+  reference?: string;
+  note?: string;
+  paidAt?: string;
+}
+
+export interface FinancialStatementParams {
+  branchId?: string;
+  from?: string;
+  to?: string;
+  asOf?: string;
+}
+
+export interface FinancialStatementLine {
+  code?: string;
+  name: string;
+  amount: number;
+  category?: string;
+}
+
+export interface IncomeStatement {
+  branchId?: string;
+  branchName?: string;
+  from?: string;
+  to?: string;
+  currency: Currency;
+  grossSales: number;
+  salesReturns: number;
+  salesDiscounts?: number;
+  netSales: number;
+  cogs: number;
+  grossProfit: number;
+  grossMarginPercent: number;
+  otherIncome?: number;
+  operatingExpenses: number;
+  operatingExpenseLines?: FinancialStatementLine[];
+  taxExpense?: number;
+  netProfit: number;
+  netMarginPercent?: number;
+}
+
+export interface BalanceSheet {
+  branchId?: string;
+  branchName?: string;
+  asOf?: string;
+  currency: Currency;
+  assets: FinancialStatementLine[];
+  totalAssets: number;
+  liabilities: FinancialStatementLine[];
+  totalLiabilities: number;
+  equity: FinancialStatementLine[];
+  totalEquity: number;
+  totalLiabilitiesAndEquity: number;
+  difference: number;
+  isBalanced: boolean;
+}

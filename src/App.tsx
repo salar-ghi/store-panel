@@ -45,6 +45,8 @@ const FinanceBills = lazy(() => import("@/pages/finance/FinanceBills"));
 const FinancePayroll = lazy(() => import("@/pages/finance/FinancePayroll"));
 const FinanceBranches = lazy(() => import("@/pages/finance/FinanceBranches"));
 const FinancePosRegisters = lazy(() => import("@/pages/finance/FinancePosRegisters"));
+const FinanceReceivables = lazy(() => import("@/pages/finance/FinanceReceivables"));
+const FinancePayables = lazy(() => import("@/pages/finance/FinancePayables"));
 const FinanceReports = lazy(() => import("@/pages/finance/FinanceReports"));
 const FinanceApprovals = lazy(() => import("@/pages/finance/FinanceApprovals"));
 const FinanceLedger = lazy(() => import("@/pages/finance/FinanceLedger"));
@@ -343,6 +345,8 @@ const App = () => {
                 <Route path="/finance/payroll" element={<ProtectedRoute><Layout><FinancePayroll /></Layout></ProtectedRoute>} />
                 <Route path="/finance/branches" element={<ProtectedRoute><Layout><FinanceBranches /></Layout></ProtectedRoute>} />
                 <Route path="/finance/pos" element={<ProtectedRoute><Layout><FinancePosRegisters /></Layout></ProtectedRoute>} />
+                <Route path="/finance/receivables" element={<ProtectedRoute><Layout><FinanceReceivables /></Layout></ProtectedRoute>} />
+                <Route path="/finance/payables" element={<ProtectedRoute><Layout><FinancePayables /></Layout></ProtectedRoute>} />
                 <Route path="/finance/reports" element={<ProtectedRoute><Layout><FinanceReports /></Layout></ProtectedRoute>} />
                 <Route path="/finance/ledger" element={<ProtectedRoute><Layout><FinanceLedger /></Layout></ProtectedRoute>} />
 
