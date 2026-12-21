@@ -232,6 +232,13 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
     () => products.find((p) => p.id === Number(watchedProductId)),
     [products, watchedProductId],
   );
+  const isExpiryDisabled = selectedProduct?.hasExpirationDate === false;
+
+  useEffect(() => {
+    if (isExpiryDisabled) {
+      form.setValue('expiryDate', undefined, { shouldValidate: false });
+    }
+  }, [isExpiryDisabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredProducts = useMemo(() => {
     if (!productSearch.trim()) return products.slice(0, 50);
@@ -301,7 +308,7 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
           ? values.invoiceNumber.trim()
           : undefined,
       receivedDate: values.receivedDate.toISOString(),
-      expiryDate: values.expiryDate?.toISOString(),
+      expiryDate: isExpiryDisabled ? undefined : values.expiryDate?.toISOString(),
       notes: values.notes,
     };
     createMutation.mutate(payload);
@@ -718,7 +725,23 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
                           تاریخ انقضا (اختیاری)
                         </FormLabel>
                         <FormControl>
-                          <PersianDatePicker value={field.value} onChange={field.onChange} placeholder="بدون انقضا" />
+                          {isExpiryDisabled ? (
+                            <div className="flex h-10 items-center">
+                              <Badge
+                                variant="secondary"
+                                className="font-normal text-xs text-muted-foreground"
+                              >
+                                بدون تاریخ انقضا (کالای دیجیتال / غیرفاسدشدنی)
+                              </Badge>
+                            </div>
+                          ) : (
+                            <PersianDatePicker
+                              value={field.value}
+                              onChange={field.onChange}
+                              placeholder="بدون انقضا"
+                              clearable
+                            />
+                          )}
                         </FormControl>
                         <FormMessage />
                       </FormItem>

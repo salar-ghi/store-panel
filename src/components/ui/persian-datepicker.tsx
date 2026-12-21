@@ -3,7 +3,7 @@ import { useState, useCallback, useMemo } from "react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { CalendarIcon, ChevronRight, ChevronLeft } from "lucide-react";
+import { CalendarIcon, ChevronRight, ChevronLeft, X } from "lucide-react";
 import {
   toJalaali,
   toGregorian,
@@ -21,6 +21,7 @@ interface PersianDatePickerProps {
   placeholder?: string;
   disabled?: boolean;
   disabledDate?: (date: Date) => boolean;
+  clearable?: boolean;
   className?: string;
 }
 
@@ -30,12 +31,15 @@ export function PersianDatePicker({
   placeholder = "انتخاب تاریخ",
   disabled = false,
   disabledDate,
+  clearable = false,
   className,
 }: PersianDatePickerProps) {
   const [open, setOpen] = useState(false);
 
+  const validValue = value && !isNaN(value.getTime()) ? value : undefined;
   const today = useMemo(() => toJalaali(new Date()), []);
-  const selected = useMemo(() => (value ? toJalaali(value) : null), [value]);
+  const selected = useMemo(() => (validValue ? toJalaali(validValue) : null), [validValue]);
+  const showClear = clearable && !!validValue && !disabled;
 
   const [viewYear, setViewYear] = useState(selected?.jy || today.jy);
   const [viewMonth, setViewMonth] = useState(selected?.jm || today.jm);
@@ -79,22 +83,48 @@ export function PersianDatePicker({
     return disabledDate(toGregorian(viewYear, viewMonth, day));
   };
 
+  const handleClear = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onChange?.(undefined);
+    setOpen(false);
+  };
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          disabled={disabled}
-          className={cn(
-            "w-full justify-start text-right font-normal",
-            !value && "text-muted-foreground",
-            className
+      <div className="relative w-full">
+        <PopoverTrigger asChild>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={disabled}
+            className={cn(
+              "w-full justify-start text-right font-normal",
+              showClear ? "pe-14" : "pe-9",
+              !validValue && "text-muted-foreground",
+              className
+            )}
+          >
+            <span className="truncate">
+              {validValue ? formatPersianDate(validValue) : placeholder}
+            </span>
+          </Button>
+        </PopoverTrigger>
+        <div className="pointer-events-none absolute end-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+          {showClear && (
+            <button
+              type="button"
+              onClick={handleClear}
+              aria-label="پاک کردن تاریخ"
+              title="پاک کردن تاریخ"
+              className="pointer-events-auto inline-flex h-5 w-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground transition-colors"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
           )}
-        >
-          {value ? formatPersianDate(value) : <span>{placeholder}</span>}
-          <CalendarIcon className="mr-auto h-4 w-4 opacity-50" />
-        </Button>
-      </PopoverTrigger>
+          <CalendarIcon className="h-4 w-4 opacity-50" />
+        </div>
+      </div>
       <PopoverContent className="w-auto p-0 pointer-events-auto" align="start" dir="rtl">
         <div className="p-4 min-w-[280px]">
           {/* Header */}

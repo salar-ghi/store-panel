@@ -63,7 +63,7 @@ export interface ProductPrice {
   currency: string;
   pricingTier: 'retail' | 'wholesale' | 'discount' | 'premium';
   effectiveDate: string;
-  expiryDate?: string;
+  expiryDate?: string | null;
   quantity: number;
   soldQuantity?: number;
   notes?: string;
@@ -130,6 +130,8 @@ export interface Product extends ProductGlobalFacetFields {
   // Multi-batch pricing strategy: how to display sale price when the product
   // has multiple active stock batches with different prices.
   pricingStrategy?: 'fifo' | 'latest' | 'average';
+  /** Whether this product tracks batch expiration dates (false for digital/non-perishable items). */
+  hasExpirationDate?: boolean;
   /** How this product is sold (piece / by weight / both). Default 'piece'. */
   salesUnit?: SalesUnitConfig;
   /** Typed EAV values driven by the category's attribute definitions. */
@@ -167,6 +169,7 @@ export interface CreateProductRequest {
   attributes?: ProductAttribute[];
   variants?: ProductVariant[];
   pricingStrategy?: 'fifo' | 'latest' | 'average';
+  hasExpirationDate?: boolean;
   salesUnit?: SalesUnitConfig;
   attributeValues?: ProductAttributeValue[];
   contentBlocks?: ProductContentBlock[];
@@ -191,6 +194,7 @@ export interface UpdateProductRequest {
   attributes?: ProductAttribute[];
   variants?: ProductVariant[];
   pricingStrategy?: 'fifo' | 'latest' | 'average';
+  hasExpirationDate?: boolean;
   salesUnit?: SalesUnitConfig;
   attributeValues?: ProductAttributeValue[];
   contentBlocks?: ProductContentBlock[];

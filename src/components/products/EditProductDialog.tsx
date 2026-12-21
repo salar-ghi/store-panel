@@ -32,8 +32,14 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
 
   const handleSubmit = async (data: CreateProductRequest) => {
     try {
+      const hasExpirationDate = Boolean(data.hasExpirationDate);
       const updateData: UpdateProductRequest = {
         ...data,
+        hasExpirationDate,
+        prices: data.prices?.map((price) => ({
+          ...price,
+          expiryDate: hasExpirationDate ? (price.expiryDate || null) : null,
+        })),
         status: data.status,
         availability: data.availability,
       };
@@ -74,6 +80,10 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
     attributes: product.attributes || [],
     variants: product.variants || [],
     pricingStrategy: product.pricingStrategy,
+    hasExpirationDate:
+      product.hasExpirationDate ??
+      product.prices?.some((p) => Boolean(p.expiryDate)) ??
+      false,
     salesUnit: product.salesUnit,
     attributeValues: product.attributeValues || [],
     contentBlocks: product.contentBlocks || [],

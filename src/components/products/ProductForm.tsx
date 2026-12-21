@@ -35,6 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
@@ -143,7 +144,7 @@ const priceSchema = z.object({
   currency: z.string().optional(),
   pricingTier: z.enum(['retail', 'wholesale', 'discount', 'premium']),
   effectiveDate: z.string().optional(),
-  expiryDate: z.string().optional(),
+  expiryDate: z.string().nullable().optional(),
   quantity: z.coerce.number().nonnegative({ message: "تعداد وارده باید عدد غیرمنفی باشد." }),
   soldQuantity: z.coerce.number().nonnegative().optional(),
   notes: z.string().optional(),
@@ -172,6 +173,7 @@ const formSchema = z.object({
   dimensions: dimensionSchema.optional(),
   stock: stockSchema.optional(),
   currency: z.string().min(1, { message: "لطفا واحد پول را انتخاب کنید." }).default('IRT'),
+  hasExpirationDate: z.boolean().default(false),
   prices: z.array(priceSchema).optional(),
   attributes: z.array(
     z.object({
@@ -228,6 +230,11 @@ export function ProductForm({
   });
 
 
+  const initialHasExpirationDate =
+    initialData?.hasExpirationDate ??
+    initialData?.prices?.some((p) => Boolean(p.expiryDate)) ??
+    false;
+
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -266,6 +273,7 @@ export function ProductForm({
         quantityUnit: "piece",
       },
       currency: initialData?.prices?.[0]?.currency || 'IRT',
+      hasExpirationDate: initialHasExpirationDate,
       prices: initialData?.prices || [{
         batchNumber: `BATCH-${Date.now()}`,
         amount: 0,
@@ -273,7 +281,7 @@ export function ProductForm({
         currency: "IRT",
         pricingTier: "retail",
         effectiveDate: new Date().toISOString().split('T')[0],
-        expiryDate: "",
+        expiryDate: null,
         quantity: 0,
         soldQuantity: 0,
         notes: ""
@@ -290,6 +298,7 @@ export function ProductForm({
   });
 
   const selectedCategoryId = form.watch("categoryId");
+  const hasExpirationDate = form.watch("hasExpirationDate");
   const currency = form.watch("currency") || 'IRT';
   const currencyLabel = currencyShort(currency);
 
@@ -309,6 +318,16 @@ export function ProductForm({
 
 
   const handleSubmit = (data: FormData) => {
+    const resolvedHasExpirationDate = Boolean(data.hasExpirationDate);
+    if (!resolvedHasExpirationDate && data.prices?.length) {
+      data.prices.forEach((_, idx) => {
+        form.setValue(`prices.${idx}.expiryDate`, null, {
+          shouldDirty: false,
+          shouldValidate: false,
+        });
+      });
+    }
+
     const resolvedCover = coverImage && productImages.includes(coverImage)
       ? coverImage
       : productImages[0];
@@ -362,7 +381,7 @@ export function ProductForm({
         currency: data.currency || 'IRT',
         pricingTier: price.pricingTier,
         effectiveDate: price.effectiveDate || new Date().toISOString().split('T')[0],
-        expiryDate: price.expiryDate || undefined,
+        expiryDate: resolvedHasExpirationDate ? (price.expiryDate || null) : null,
         quantity: price.quantity,
         soldQuantity: price.soldQuantity || 0,
         notes: price.notes,
@@ -372,6 +391,7 @@ export function ProductForm({
         ? contentBlocks.map((b, i) => ({ ...b, sortOrder: i }))
         : undefined,
       pricingStrategy: data.pricingStrategy,
+      hasExpirationDate: resolvedHasExpirationDate,
       salesUnit: data.salesUnit
         ? { ...data.salesUnit, mode: data.salesUnit.mode ?? 'piece' }
         : undefined,
@@ -404,7 +424,7 @@ export function ProductForm({
       currency: form.getValues("currency") || "IRT",
       pricingTier: "retail",
       effectiveDate: new Date().toISOString().split('T')[0],
-      expiryDate: "",
+      expiryDate: form.getValues("hasExpirationDate") ? "" : null,
       quantity: 0,
       soldQuantity: 0,
       notes: ""
@@ -1010,6 +1030,46 @@ export function ProductForm({
               )}
             />
 
+            {/* Product-level expiration date toggle */}
+            <FormField
+              control={form.control}
+              name="hasExpirationDate"
+              render={({ field }) => (
+                <FormItem>
+                  <Card className="shadow-none">
+                    <CardContent className="py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <div className="space-y-1">
+                        <FormLabel className="text-base font-semibold leading-none cursor-pointer">
+                          این محصول دارای تاریخ انقضا است
+                        </FormLabel>
+                        <FormDescription>
+                          در صورت غیرفعال بودن، تاریخ انقضای تمام سری‌های این محصول هنگام ذخیره پاک می‌شود.
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          checked={Boolean(field.value)}
+                          onCheckedChange={(checked) => {
+                            field.onChange(checked);
+                            if (!checked) {
+                              const currentPrices = form.getValues("prices") || [];
+                              currentPrices.forEach((_, idx) => {
+                                form.setValue(`prices.${idx}.expiryDate`, null, {
+                                  shouldDirty: true,
+                                  shouldValidate: false,
+                                });
+                              });
+                            }
+                          }}
+                        />
+                      </FormControl>
+                    </CardContent>
+                  </Card>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
             <Card className="shadow-none">
 
               <CardHeader className="py-4 flex flex-row items-center justify-between gap-3">
@@ -1197,13 +1257,33 @@ export function ProductForm({
                             <FormItem>
                               <FormLabel>تاریخ خروج / انقضا (اختیاری)</FormLabel>
                               <FormControl>
-                                <PersianDatePicker
-                                  value={field.value ? new Date(field.value) : undefined}
-                                  onChange={(d) => field.onChange(d ? d.toISOString().split("T")[0] : "")}
-                                  placeholder="انتخاب تاریخ خروج"
-                                />
+                                {hasExpirationDate ? (
+                                  <PersianDatePicker
+                                    value={
+                                      field.value && !isNaN(Date.parse(field.value))
+                                        ? new Date(field.value)
+                                        : undefined
+                                    }
+                                    onChange={(d) => field.onChange(d ? d.toISOString().split("T")[0] : null)}
+                                    placeholder="انتخاب تاریخ خروج"
+                                    clearable
+                                  />
+                                ) : (
+                                  <div className="flex h-10 items-center">
+                                    <Badge
+                                      variant="secondary"
+                                      className="font-normal text-xs text-muted-foreground"
+                                    >
+                                      بدون تاریخ انقضا (کالای دیجیتال / غیرفاسدشدنی)
+                                    </Badge>
+                                  </div>
+                                )}
                               </FormControl>
-                              <FormDescription>تاریخ شمسی</FormDescription>
+                              <FormDescription>
+                                {hasExpirationDate
+                                  ? "تاریخ شمسی"
+                                  : "برای فعال‌سازی، گزینه تاریخ انقضا را روشن کنید"}
+                              </FormDescription>
                               <FormMessage />
                             </FormItem>
                           )}
