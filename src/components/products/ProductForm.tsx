@@ -1,9 +1,9 @@
-import { useState, useEffect } from "react";
-import { useForm, useFieldArray } from "react-hook-form";
+import { useState, useEffect, useRef } from "react";
+import { useForm, useFieldArray, type FieldPath, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { z } from "zod";
-import { Plus, X, Package, Trash2, ChevronRight, ChevronLeft, Check, AlertCircle, Wand2, Sparkles, AlertTriangle } from "lucide-react";
+import { Plus, X, Package, Trash2, ChevronRight, ChevronLeft, Check, AlertCircle, Wand2, Sparkles, AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { PersianDatePicker } from "@/components/ui/persian-datepicker";
@@ -131,9 +131,9 @@ const dimensionSchema = z.object({
 const stockSchema = z.object({
   quantity: z.coerce.number().nonnegative({ message: "تعداد باید عدد غیرمنفی باشد." }),
   reorderThreshold: z.coerce.number().int().nonnegative({ message: "حد سفارش مجدد باید عدد صحیح غیرمنفی باشد." }),
-  spaceId: z.coerce.number({ required_error: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }).int().positive({ message: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }),
+  spaceId: z.coerce.number({ error: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }).int().positive({ message: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }),
   zoneId: z.coerce.number().int().optional(),
-  shelfId: z.coerce.number({ required_error: "لطفا قفسه را انتخاب کنید." }).int().positive({ message: "لطفا قفسه را انتخاب کنید." }),
+  shelfId: z.coerce.number({ error: "لطفا قفسه را انتخاب کنید." }).int().positive({ message: "لطفا قفسه را انتخاب کنید." }),
   quantityUnit: z.enum(['piece', 'box', 'pack', 'carton', 'dozen', 'pair', 'set', 'liter', 'milliliter']),
 });
 
@@ -160,10 +160,13 @@ const salesUnitSchema = z.object({
 
 const formSchema = z.object({
   name: z.string().min(2, { message: "نام محصول باید حداقل ۲ کاراکتر باشد." }),
-  description: z.string().min(5, { message: "توضیحات باید حداقل ۵ کاراکتر باشد." }),
-  categoryId: z.coerce.number({ required_error: "لطفا دسته‌بندی را انتخاب کنید." }),
-  brandId: z.coerce.number({ required_error: "لطفا برند را انتخاب کنید." }),
-  supplierId: z.coerce.number({ required_error: "لطفا تأمین‌کننده را انتخاب کنید." }),
+  description: z
+    .string()
+    .max(400, { message: "خلاصه کوتاه محصول نباید بیشتر از ۴۰۰ کاراکتر باشد." })
+    .optional(),
+  categoryId: z.coerce.number({ error: "لطفا دسته‌بندی را انتخاب کنید." }),
+  brandId: z.coerce.number({ error: "لطفا برند را انتخاب کنید." }),
+  supplierId: z.coerce.number({ error: "لطفا تأمین‌کننده را انتخاب کنید." }),
   images: z.array(z.string()).optional(),
   tags: z.array(z.string()).optional(),
   reorderLevel: z.coerce.number().int().nonnegative().optional(),
@@ -189,9 +192,10 @@ const formSchema = z.object({
 type FormData = z.infer<typeof formSchema>;
 
 interface ProductFormProps {
-  onSubmit: (data: CreateProductRequest) => void;
+  onSubmit: (data: CreateProductRequest) => void | Promise<unknown>;
   initialData?: Partial<CreateProductRequest>;
   isEditMode?: boolean;
+  isSubmitting?: boolean;
   importMetadata?: ProductImportMetadata | null;
   onOpenSmartImport?: () => void;
 }
@@ -200,9 +204,13 @@ export function ProductForm({
   onSubmit,
   initialData,
   isEditMode = false,
+  isSubmitting = false,
   importMetadata,
   onOpenSmartImport,
 }: ProductFormProps) {
+  const [internalSubmitting, setInternalSubmitting] = useState(false);
+  const submitLockRef = useRef<boolean>(false);
+  const submitting = Boolean(isSubmitting || internalSubmitting);
   const [productImages, setProductImages] = useState<string[]>(initialData?.images || []);
   const [coverImage, setCoverImage] = useState<string>(
     initialData?.coverImage || initialData?.images?.[0] || ""
@@ -236,7 +244,7 @@ export function ProductForm({
     false;
 
   const form = useForm<FormData>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(formSchema) as Resolver<FormData>,
     defaultValues: {
       name: initialData?.name || "",
       description: initialData?.description || "",
@@ -317,7 +325,7 @@ export function ProductForm({
   );
 
 
-  const handleSubmit = (data: FormData) => {
+  const handleSubmit = async (data: FormData) => {
     const resolvedHasExpirationDate = Boolean(data.hasExpirationDate);
     if (!resolvedHasExpirationDate && data.prices?.length) {
       data.prices.forEach((_, idx) => {
@@ -334,7 +342,7 @@ export function ProductForm({
 
     const productData: CreateProductRequest = {
       name: data.name,
-      description: data.description,
+      description: (data.description || "").trim(),
       categoryId: data.categoryId,
       brandId: data.brandId,
       supplierId: data.supplierId,
@@ -397,7 +405,7 @@ export function ProductForm({
         : undefined,
     };
     
-    onSubmit(productData);
+    await onSubmit(productData);
   };
 
   const handleAddAttribute = () => {
@@ -497,25 +505,76 @@ export function ProductForm({
 
   const goToStep = (key: StepKey) => setActiveTab(key);
 
-  const handleNext = async () => {
-    const step = steps[currentStepIndex];
-    const fields = step.fields as any[];
-    const valid = fields.length === 0 ? true : await form.trigger(fields, { shouldFocus: true });
-    if (!valid) {
-      const errs = form.formState.errors as any;
-      const missing: string[] = [];
-      fields.forEach((f) => {
-        const path = String(f).split(".");
-        let cur: any = errs;
-        for (const p of path) cur = cur?.[p];
-        if (cur?.message) missing.push(cur.message);
+  const handleValidationFailure = (error: unknown) => {
+    const maybeIssues = (
+      error as { issues?: Array<{ path?: Array<PropertyKey>; message?: string }> } | null | undefined
+    )?.issues;
+
+    if (Array.isArray(maybeIssues) && maybeIssues.length > 0) {
+      const messages: string[] = [];
+      let firstBadStep: (typeof steps)[number] | undefined;
+
+      maybeIssues.forEach((issue) => {
+        const path = Array.isArray(issue.path) ? issue.path.map(String).join(".") : "";
+        const message = issue.message || "مقدار واردشده نامعتبر است.";
+        if (path) {
+          form.setError(path as FieldPath<FormData>, { type: "manual", message });
+          if (!firstBadStep) {
+            firstBadStep = steps.find((s) =>
+              s.fields.some((f) => path === f || path.startsWith(`${f}.`))
+            );
+          }
+        }
+        messages.push(message);
       });
-      toast.error(`لطفاً فیلدهای ضروری «${step.label}» را تکمیل کنید`, {
-        description: missing.slice(0, 3).join(" • ") || "برخی فیلدها نامعتبر هستند.",
-      });
+
+      if (firstBadStep) {
+        setActiveTab(firstBadStep.key);
+      }
+
+      toast.error(
+        firstBadStep
+          ? `فیلدهای ضروری در مرحله «${firstBadStep.label}» تکمیل نشده است`
+          : "خطا در اعتبارسنجی اطلاعات محصول",
+        {
+          description: messages.slice(0, 3).join(" • ") || "لطفاً موارد قرمز رنگ را اصلاح کنید.",
+        },
+      );
       return;
     }
-    setActiveTab(steps[currentStepIndex + 1].key);
+
+    toast.error("خطا در اعتبارسنجی اطلاعات محصول", {
+      description:
+        error instanceof Error && error.message
+          ? error.message
+          : "لطفاً فیلدهای فرم را بررسی و دوباره تلاش کنید.",
+    });
+  };
+
+  const handleNext = async () => {
+    const step = steps[currentStepIndex];
+    if (!step || currentStepIndex >= steps.length - 1) return;
+    const fields = step.fields as any[];
+    try {
+      const valid = fields.length === 0 ? true : await form.trigger(fields, { shouldFocus: true });
+      if (!valid) {
+        const errs = form.formState.errors as any;
+        const missing: string[] = [];
+        fields.forEach((f) => {
+          const path = String(f).split(".");
+          let cur: any = errs;
+          for (const p of path) cur = cur?.[p];
+          if (cur?.message) missing.push(cur.message);
+        });
+        toast.error(`لطفاً فیلدهای ضروری «${step.label}» را تکمیل کنید`, {
+          description: missing.slice(0, 3).join(" • ") || "برخی فیلدها نامعتبر هستند.",
+        });
+        return;
+      }
+      setActiveTab(steps[currentStepIndex + 1].key);
+    } catch (err) {
+      handleValidationFailure(err);
+    }
   };
 
   const handlePrev = () => {
@@ -538,6 +597,10 @@ export function ProductForm({
       toast.error(`فیلدهای ضروری در مرحله «${firstBadStep.label}» تکمیل نشده است`, {
         description: "لطفاً موارد قرمز رنگ را اصلاح کنید.",
       });
+    } else {
+      toast.error("خطا در اعتبارسنجی اطلاعات محصول", {
+        description: "لطفاً موارد قرمز رنگ را اصلاح کنید.",
+      });
     }
   });
 
@@ -548,6 +611,7 @@ export function ProductForm({
    */
   const handleFinalSubmit = async (e?: React.BaseSyntheticEvent) => {
     e?.preventDefault();
+    if (submitLockRef.current || isSubmitting) return;
     if (activeTab !== "attributes") {
       setActiveTab("attributes");
       return;
@@ -563,7 +627,16 @@ export function ProductForm({
       return;
     }
     setInvalidAttributeIds([]);
-    await submitForm(e);
+    submitLockRef.current = true;
+    setInternalSubmitting(true);
+    try {
+      await submitForm(e);
+    } catch (err) {
+      handleValidationFailure(err);
+    } finally {
+      submitLockRef.current = false;
+      setInternalSubmitting(false);
+    }
   };
 
 
@@ -786,7 +859,7 @@ export function ProductForm({
                 <CardTitle className="text-base flex items-center gap-2">
                   اطلاعات شناسایی
                 </CardTitle>
-                <CardDescription>نام و توضیحات محصول</CardDescription>
+                <CardDescription>نام و خلاصه کوتاه محصول</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <FormField
@@ -806,19 +879,37 @@ export function ProductForm({
                 <FormField
                   control={form.control}
                   name="description"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>توضیحات</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder="توضیحات کامل محصول..."
-                          className="min-h-[110px] resize-none"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+                  render={({ field }) => {
+                    const summaryLength = (field.value ?? "").length;
+                    return (
+                      <FormItem>
+                        <FormLabel>خلاصه کوتاه محصول (اختیاری)</FormLabel>
+                        <FormControl>
+                          <Textarea
+                            placeholder="خلاصه کوتاه و یک‌خطی برای کارت محصول و پیش‌نمایش (حداکثر ۴۰۰ کاراکتر)..."
+                            maxLength={400}
+                            className="min-h-[88px] resize-none"
+                            {...field}
+                            value={field.value ?? ""}
+                          />
+                        </FormControl>
+                        <div className="flex items-center justify-between gap-2">
+                          <FormDescription>
+                            برای معرفی کامل و بلاگ‌مانند از مرحله ۲ («معرفی محصول») استفاده کنید.
+                          </FormDescription>
+                          <span
+                            className={
+                              "text-[11px] tabular-nums shrink-0 " +
+                              (summaryLength > 400 ? "text-destructive" : "text-muted-foreground")
+                            }
+                          >
+                            {formatPersianNumber(summaryLength)} / {formatPersianNumber(400)}
+                          </span>
+                        </div>
+                        <FormMessage />
+                      </FormItem>
+                    );
+                  }}
                 />
               </CardContent>
             </Card>
@@ -933,7 +1024,7 @@ export function ProductForm({
               <CardHeader className="py-4">
                 <CardTitle className="text-base">معرفی محصول</CardTitle>
                 <CardDescription>
-                  یک معرفی بلاگ‌مانند از محصول بسازید؛ ترکیبی از عنوان، متن و تصویر که در صفحه محصول نمایش داده می‌شود.
+                  این بخش مخصوص معرفی کامل و بلاگ‌مانند محصول است (ترکیب عنوان، متن و تصویر). نیازی به تکرار خلاصه کوتاه مرحله ۱ نیست.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -1726,7 +1817,7 @@ export function ProductForm({
             type="button"
             variant="outline"
             onClick={handlePrev}
-            disabled={isFirstStep}
+            disabled={isFirstStep || submitting}
             className="gap-1"
           >
             <ChevronRight className="h-4 w-4" />
@@ -1741,7 +1832,7 @@ export function ProductForm({
           </div>
 
           {!isLastStep ? (
-            <Button key="next" type="button" onClick={handleNext} className="gap-1 min-w-[140px]">
+            <Button key="next" type="button" onClick={handleNext} disabled={submitting} className="gap-1 min-w-[140px]">
               مرحله بعد: {steps[currentStepIndex + 1].label}
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -1750,10 +1841,21 @@ export function ProductForm({
               key="submit"
               type="button"
               onClick={handleFinalSubmit}
+              disabled={submitting}
               className="min-w-[160px] gap-1"
             >
-              <Check className="h-4 w-4" />
-              {isEditMode ? "بروزرسانی محصول" : "ایجاد نهایی محصول"}
+              {submitting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Check className="h-4 w-4" />
+              )}
+              {submitting
+                ? isEditMode
+                  ? "در حال بروزرسانی..."
+                  : "در حال ثبت..."
+                : isEditMode
+                ? "بروزرسانی محصول"
+                : "ایجاد نهایی محصول"}
             </Button>
           )}
 

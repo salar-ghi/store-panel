@@ -115,8 +115,14 @@ export class ProductService {
     return response.data;
   }
 
-  static async create(data: CreateProductRequest): Promise<Product> {
-    const response = await apiClient.post<Product>('/api/Product/products', data);
+  static async create(
+    data: CreateProductRequest,
+    options?: { idempotencyKey?: string },
+  ): Promise<Product> {
+    const config = options?.idempotencyKey
+      ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+      : undefined;
+    const response = await apiClient.post<Product>('/api/Product/products', data, config);
     return response.data;
   }
 

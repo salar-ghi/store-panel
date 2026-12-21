@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Wand2 } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
@@ -22,6 +23,13 @@ interface CreateProductDialogProps {
   onRequestSmartImport?: () => void;
 }
 
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
 export function CreateProductDialog({
   open,
   onOpenChange,
@@ -30,10 +38,32 @@ export function CreateProductDialog({
   onRequestSmartImport,
 }: CreateProductDialogProps) {
   const queryClient = useQueryClient();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const idempotencyKeyRef = useRef<string>(open ? generateIdempotencyKey() : "");
+
+  useEffect(() => {
+    if (open && !idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateIdempotencyKey();
+    }
+    if (!open) {
+      idempotencyKeyRef.current = "";
+    }
+  }, [open]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isSubmittingRef.current) return;
+    onOpenChange(nextOpen);
+  };
 
   const handleSubmit = async (data: CreateProductRequest) => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
     try {
-      await ProductService.create(data);
+      const idempotencyKey = idempotencyKeyRef.current || generateIdempotencyKey();
+      idempotencyKeyRef.current = idempotencyKey;
+      await ProductService.create(data, { idempotencyKey });
       queryClient.invalidateQueries({ queryKey: ["products"] });
       toast({
         title: "موفقیت",
@@ -48,6 +78,9 @@ export function CreateProductDialog({
         description: apiMsg || "خطا در ایجاد محصول",
         variant: "destructive",
       });
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -56,7 +89,7 @@ export function CreateProductDialog({
     : `manual-${importSessionKey}`;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent
         dir="rtl"
         className="sm:max-w-[920px] max-h-[92vh] overflow-hidden p-0 gap-0 bg-background"
@@ -93,6 +126,7 @@ export function CreateProductDialog({
           <ProductForm
             key={formKey}
             onSubmit={handleSubmit}
+            isSubmitting={isSubmitting}
             initialData={importedDraft?.initialData}
             importMetadata={importedDraft?.metadata}
             onOpenSmartImport={onRequestSmartImport}

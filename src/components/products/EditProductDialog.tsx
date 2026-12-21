@@ -1,4 +1,5 @@
 
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "@/components/ui/use-toast";
 import { ProductForm } from "./ProductForm";
@@ -20,6 +21,13 @@ interface EditProductDialogProps {
 
 export function EditProductDialog({ open, onOpenChange, product: baseProduct }: EditProductDialogProps) {
   const queryClient = useQueryClient();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef<boolean>(false);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isSubmittingRef.current) return;
+    onOpenChange(nextOpen);
+  };
 
   const { data: detail, isLoading } = useQuery({
     queryKey: ["product-detail", baseProduct.id],
@@ -31,6 +39,9 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
 
 
   const handleSubmit = async (data: CreateProductRequest) => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
     try {
       const hasExpirationDate = Boolean(data.hasExpirationDate);
       const updateData: UpdateProductRequest = {
@@ -57,6 +68,9 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
         description: error.response?.data?.message || "خطا در بروزرسانی محصول",
         variant: "destructive",
       });
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -90,7 +104,7 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-[850px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>ویرایش محصول</DialogTitle>
@@ -104,6 +118,7 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
           <ProductForm
             key={detail ? `detail-${product.id}` : `base-${product.id}`}
             onSubmit={handleSubmit}
+            isSubmitting={isSubmitting}
             initialData={initialData}
             isEditMode={true}
           />
