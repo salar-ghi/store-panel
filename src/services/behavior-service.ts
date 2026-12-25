@@ -166,6 +166,7 @@ export interface RawActivityExplorerQuery {
   platform?: string;
   userId?: string;
   anonymousId?: string;
+  ipAddress?: string;
   sessionId?: string;
   eventType?: string;
   entityType?: string;
@@ -195,6 +196,7 @@ async function fetchRawActivityPage(
   if (query.platform) params.platform = query.platform;
   if (query.userId) params.userId = query.userId;
   if (query.anonymousId) params.anonymousId = query.anonymousId;
+  if (query.ipAddress) params.ipAddress = query.ipAddress;
   if (query.sessionId) params.sessionId = query.sessionId;
   if (query.eventType && query.eventType !== 'all') params.eventType = query.eventType;
   if (query.entityType) params.entityType = query.entityType;

@@ -13,7 +13,10 @@ import { DataTablePagination } from "@/components/ui/data-table-pagination";
 import {
   Activity,
   AlertTriangle,
+  Check,
+  Copy,
   Eye,
+  Globe,
   Link2,
   Monitor,
   SearchX,
@@ -21,10 +24,12 @@ import {
   ShoppingCart,
   Smartphone,
 } from "lucide-react";
+import { toast } from "sonner";
 import {
   useUserActivityTimeline,
   useUserProfileBehavior,
 } from "@/hooks/use-behavior-analytics";
+import { extractReferrerDomain } from "@/lib/behavior-adapters";
 import {
   EVENT_TYPE_LABELS,
   classifyUserBehaviorRisk,
@@ -96,6 +101,18 @@ export function UserActivityPanel({
   const [eventType, setEventType] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
+  const [copiedIp, setCopiedIp] = useState(false);
+
+  const handleCopyIp = (ip: string) => {
+    navigator.clipboard?.writeText(ip).then(
+      () => {
+        setCopiedIp(true);
+        toast.success("IP کپی شد");
+        window.setTimeout(() => setCopiedIp(false), 1500);
+      },
+      () => toast.error("کپی انجام نشد"),
+    );
+  };
 
   const { data: summaryRes, isLoading: summaryLoading } = useUserProfileBehavior(
     userId,
@@ -243,7 +260,54 @@ export function UserActivityPanel({
                   : summary.primaryDevice === "tablet"
                   ? "عمدتاً تبلت"
                   : "دستگاه نامشخص"}
+                {summary.userAgentFamily ? ` • ${summary.userAgentFamily}` : ""}
               </Badge>
+              {(summary.lastIpAddress || summary.lastIpMasked) && (() => {
+                const ipVal = (summary.lastIpAddress || summary.lastIpMasked)!;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyIp(ipVal)}
+                    className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-0.5 font-mono text-[11px] hover:bg-accent transition-colors"
+                    dir="ltr"
+                    title="کپی آدرس IP"
+                  >
+                    {ipVal}
+                    {copiedIp ? (
+                      <Check className="h-3 w-3 text-success" />
+                    ) : (
+                      <Copy className="h-3 w-3 opacity-60" />
+                    )}
+                  </button>
+                );
+              })()}
+              {summary.firstReferrer && (
+                <Badge
+                  variant="outline"
+                  className="gap-1 text-[11px]"
+                  dir="ltr"
+                  title={
+                    [
+                      summary.firstReferrer,
+                      summary.firstLandingPath ? `Landing: ${summary.firstLandingPath}` : undefined,
+                    ]
+                      .filter(Boolean)
+                      .join(" • ")
+                  }
+                >
+                  <Globe className="h-3 w-3 opacity-70" />
+                  {extractReferrerDomain(summary.firstReferrer) || summary.firstReferrer}
+                </Badge>
+              )}
+              {summary.isStitchedFromAnonymous && (
+                <Badge
+                  variant="outline"
+                  className="gap-1 text-[11px] border-primary/25 bg-primary/5 text-primary"
+                >
+                  <Link2 className="h-3 w-3" />
+                  دارای سابقه مهمان متصل‌شده
+                </Badge>
+              )}
               {summary.lastUtmSource && (
                 <Badge variant="secondary" dir="ltr" className="text-[11px]">
                   UTM: {summary.lastUtmSource}
@@ -318,12 +382,16 @@ export function UserActivityPanel({
                   ev.eventType === "checkout_friction" || ev.isZeroResult;
                 const isPositive =
                   ev.eventType === "purchase" || ev.eventType === "add_to_cart";
-                const isStitchedPreLogin = !ev.userId && Boolean(ev.anonymousId);
+                const isStitchedPreLogin =
+                  ev.isStitchedFromAnonymous === true || (!ev.userId && Boolean(ev.anonymousId));
 
                 return (
                   <div
                     key={ev.id}
-                    className="flex flex-col gap-1.5 rounded-xl border border-border/70 bg-card p-3 sm:flex-row sm:items-center sm:justify-between"
+                    className={cn(
+                      "flex flex-col gap-1.5 rounded-xl border bg-card p-3 sm:flex-row sm:items-center sm:justify-between",
+                      isStitchedPreLogin ? "border-primary/30 bg-primary/[0.02]" : "border-border/70",
+                    )}
                   >
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -347,7 +415,7 @@ export function UserActivityPanel({
                             className="gap-1 text-[10px] border-primary/25 bg-primary/5 text-primary"
                           >
                             <Link2 className="h-2.5 w-2.5" />
-                            متصل از مهمان
+                            پیش از ورود
                           </Badge>
                         )}
                         {ev.deviceType && ev.deviceType !== "unknown" && (

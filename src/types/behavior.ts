@@ -162,8 +162,12 @@ export interface ApiUserActivityDto {
   utmSource?: string | null;
   utmCampaign?: string | null;
   ipAddress?: string | null;
+  ipMasked?: string | null;
   userAgent?: string | null;
   userAgentFamily?: string | null;
+  viewport?: string | null;
+  referrer?: string | null;
+  isStitchedFromAnonymous?: boolean | null;
   metadataJson?: string | null;
   occurredAtUtc: string;
   receivedAtUtc?: string;
@@ -233,6 +237,9 @@ export interface BehaviorOverviewResult<T> {
 
 export type UserBehaviorSegmentFilter =
   | 'all'
+  | 'anonymous_high_intent'
+  | 'anonymous_only'
+  | 'registered_only'
   | 'high_intent'
   | 'cart_abandoner'
   | 'zero_search'
@@ -258,6 +265,15 @@ export interface UserBehaviorSummary {
   promoAttempts: number;
   conversionRatePct: number;
   primaryDevice: 'mobile' | 'desktop' | 'tablet' | 'unknown';
+  lastIpAddress?: string;
+  lastIpMasked?: string;
+  userAgentFamily?: string;
+  viewport?: string;
+  firstReferrer?: string;
+  firstLandingPath?: string;
+  lastPath?: string;
+  firstSeenAt?: string;
+  isStitchedFromAnonymous?: boolean;
   lastUtmSource?: string;
   lastUtmCampaign?: string;
   lastActiveAt?: string;
@@ -274,7 +290,16 @@ export interface UserActivityEvent {
   eventType: StorefrontEventType | string;
   timestamp: string;
   deviceType?: 'mobile' | 'desktop' | 'tablet' | string;
+  ipAddress?: string;
+  ipMasked?: string;
   userAgentFamily?: string;
+  viewport?: string;
+  referrer?: string;
+  firstReferrer?: string;
+  firstLandingPath?: string;
+  lastPath?: string;
+  firstSeenAt?: string;
+  isStitchedFromAnonymous?: boolean;
   path?: string;
   routeGroup?: string;
   entityType?: string;

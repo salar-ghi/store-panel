@@ -142,6 +142,32 @@ function readBool(meta: Record<string, unknown>, ...keys: string[]): boolean | u
   return undefined;
 }
 
+export function extractReferrerDomain(referrer?: string | null): string | undefined {
+  if (!referrer || !referrer.trim()) return undefined;
+  const trimmed = referrer.trim();
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.replace(/^www\./i, '').trim();
+    return host || undefined;
+  } catch {
+    const cleaned = trimmed.replace(/^https?:\/\/(www\.)?/i, '').split('/')[0]?.trim();
+    return cleaned || undefined;
+  }
+}
+
+export function formatShortAnonymousId(id?: string | null): string {
+  if (!id || !id.trim()) return 'anon-—';
+  const trimmed = id.trim();
+  if (trimmed.toLowerCase().startsWith('anon-')) {
+    return trimmed.slice(0, 12);
+  }
+  return `anon-${trimmed.slice(0, 8)}`;
+}
+
+export function isAnonymousHighIntent(u: Pick<UserBehaviorSummary, 'isAnonymous' | 'productViews' | 'addToCartCount' | 'checkoutStartCount'>): boolean {
+  return Boolean(u.isAnonymous) && (u.productViews >= 2 || u.addToCartCount > 0 || u.checkoutStartCount > 0);
+}
+
 export function inferRouteGroupFromPath(path?: string | null): string {
   if (!path || path === '/') return 'home';
   const p = path.trim().toLowerCase();
@@ -259,7 +285,17 @@ export function mapApiActivityToEvent(dto: ApiUserActivityDto): UserActivityEven
     eventType,
     timestamp: dto.occurredAtUtc || dto.createdTime || new Date().toISOString(),
     deviceType: normalizeDevice(dto.deviceType),
-    userAgentFamily: dto.userAgentFamily || undefined,
+    ipAddress: dto.ipAddress || readString(meta, 'ipAddress') || undefined,
+    ipMasked: dto.ipMasked || readString(meta, 'ipMasked') || undefined,
+    userAgentFamily: dto.userAgentFamily || readString(meta, 'userAgentFamily') || undefined,
+    viewport: dto.viewport || readString(meta, 'viewport') || undefined,
+    referrer: dto.referrer || readString(meta, 'referrer') || undefined,
+    firstReferrer: readString(meta, 'firstReferrer') || dto.referrer || readString(meta, 'referrer') || undefined,
+    firstLandingPath: readString(meta, 'firstLandingPath', 'landingPath') || undefined,
+    lastPath: readString(meta, 'lastPath') || dto.path || undefined,
+    firstSeenAt: readString(meta, 'firstSeenAt') || undefined,
+    isStitchedFromAnonymous:
+      dto.isStitchedFromAnonymous ?? readBool(meta, 'isStitchedFromAnonymous') ?? undefined,
     path: dto.path || undefined,
     routeGroup: readString(meta, 'routeGroup', 'route') ?? inferRouteGroupFromPath(dto.path),
     entityType,
@@ -1256,20 +1292,53 @@ export function summarizeUserEvents(
   let lastUtmSource: string | undefined;
   let lastUtmCampaign: string | undefined;
   let lastActiveAt: string | undefined;
+  let firstSeenAt: string | undefined;
+  let lastIpAddress: string | undefined;
+  let lastIpMasked: string | undefined;
+  let userAgentFamily: string | undefined;
+  let viewport: string | undefined;
+  let firstReferrer: string | undefined;
+  let firstLandingPath: string | undefined;
+  let lastPath: string | undefined;
+  let isStitchedFromAnonymous = false;
   const lcps: number[] = [];
 
-  for (const dto of events) {
-    const ev = mapApiActivityToEvent(dto);
-    if (dto.sessionId) sessions.add(dto.sessionId);
-    const dev = normalizeDevice(dto.deviceType);
+  // Process newest-first for "last*" fields and oldest-first for "first*" fields regardless of backend ordering.
+  const mappedEvents = events.map(mapApiActivityToEvent);
+  const byNewest = [...mappedEvents].sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+  const byOldest = [...byNewest].reverse();
+
+  for (const ev of byOldest) {
+    if (!firstSeenAt && (ev.firstSeenAt || ev.timestamp)) {
+      firstSeenAt = ev.firstSeenAt || ev.timestamp;
+    } else if (ev.firstSeenAt && (!firstSeenAt || ev.firstSeenAt < firstSeenAt)) {
+      firstSeenAt = ev.firstSeenAt;
+    }
+    if (!firstReferrer && (ev.firstReferrer || ev.referrer)) {
+      firstReferrer = ev.firstReferrer || ev.referrer;
+    }
+    if (!firstLandingPath && (ev.firstLandingPath || ev.path)) {
+      firstLandingPath = ev.firstLandingPath || ev.path;
+    }
+  }
+
+  for (const ev of byNewest) {
+    if (ev.sessionId) sessions.add(ev.sessionId);
+    const dev = normalizeDevice(ev.deviceType);
     if (dev !== 'unknown') {
       deviceCounts.set(dev, (deviceCounts.get(dev) ?? 0) + 1);
     }
-    if (!lastActiveAt || (ev.timestamp && ev.timestamp > lastActiveAt)) {
-      lastActiveAt = ev.timestamp;
-    }
+    if (!lastActiveAt && ev.timestamp) lastActiveAt = ev.timestamp;
+    if (!lastIpAddress && ev.ipAddress) lastIpAddress = ev.ipAddress;
+    if (!lastIpMasked && ev.ipMasked) lastIpMasked = ev.ipMasked;
+    if (!userAgentFamily && ev.userAgentFamily) userAgentFamily = ev.userAgentFamily;
+    if (!viewport && ev.viewport) viewport = ev.viewport;
+    if (!lastPath && (ev.lastPath || ev.path)) lastPath = ev.lastPath || ev.path;
     if (!lastUtmSource && ev.utmSource) lastUtmSource = ev.utmSource;
     if (!lastUtmCampaign && ev.utmCampaign) lastUtmCampaign = ev.utmCampaign;
+    if (!profile?.isAnonymous && (ev.isStitchedFromAnonymous === true || (!ev.userId && Boolean(ev.anonymousId)))) {
+      isStitchedFromAnonymous = true;
+    }
 
     switch (ev.eventType) {
       case 'product_impression':
@@ -1338,6 +1407,15 @@ export function summarizeUserEvents(
     promoAttempts,
     conversionRatePct: pct(purchaseCount, sessionCount),
     primaryDevice,
+    lastIpAddress,
+    lastIpMasked,
+    userAgentFamily,
+    viewport,
+    firstReferrer,
+    firstLandingPath,
+    lastPath,
+    firstSeenAt,
+    isStitchedFromAnonymous: isStitchedFromAnonymous || undefined,
     lastUtmSource,
     lastUtmCampaign,
     lastActiveAt,
@@ -1382,14 +1460,27 @@ export function aggregateUsersFromRawActivities(
     summaries = summaries.filter(
       (u) =>
         u.userId.toLowerCase().includes(q) ||
+        (u.anonymousId ?? '').toLowerCase().includes(q) ||
         (u.fullName ?? '').toLowerCase().includes(q) ||
         (u.username ?? '').toLowerCase().includes(q) ||
-        (u.phoneNumber ?? '').toLowerCase().includes(q),
+        (u.phoneNumber ?? '').toLowerCase().includes(q) ||
+        (u.lastIpAddress ?? '').toLowerCase().includes(q) ||
+        (u.lastIpMasked ?? '').toLowerCase().includes(q) ||
+        (u.userAgentFamily ?? '').toLowerCase().includes(q) ||
+        (u.lastUtmSource ?? '').toLowerCase().includes(q) ||
+        (u.firstReferrer ?? '').toLowerCase().includes(q) ||
+        (u.firstLandingPath ?? '').toLowerCase().includes(q),
     );
   }
 
   const seg = opts.segment ?? 'all';
-  if (seg === 'high_intent') {
+  if (seg === 'anonymous_high_intent') {
+    summaries = summaries.filter(isAnonymousHighIntent);
+  } else if (seg === 'anonymous_only') {
+    summaries = summaries.filter((u) => Boolean(u.isAnonymous));
+  } else if (seg === 'registered_only') {
+    summaries = summaries.filter((u) => !u.isAnonymous);
+  } else if (seg === 'high_intent') {
     summaries = summaries.filter((u) => u.purchaseCount > 0 || u.checkoutStartCount > 0);
   } else if (seg === 'cart_abandoner') {
     summaries = summaries.filter((u) => u.addToCartCount > 0 && u.purchaseCount === 0);
@@ -1399,8 +1490,16 @@ export function aggregateUsersFromRawActivities(
     summaries = summaries.filter((u) => u.zeroResultSearches > 0);
   }
 
-  // Identified users first, then by recency & engagement
+  // Identified users first (or intent-ranked for anonymous_high_intent), then recency & engagement
   summaries.sort((a, b) => {
+    if (seg === 'anonymous_high_intent') {
+      return (
+        b.checkoutStartCount - a.checkoutStartCount ||
+        b.addToCartCount - a.addToCartCount ||
+        b.productViews - a.productViews ||
+        (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
+      );
+    }
     if (Boolean(a.isAnonymous) !== Boolean(b.isAnonymous)) {
       return a.isAnonymous ? 1 : -1;
     }
