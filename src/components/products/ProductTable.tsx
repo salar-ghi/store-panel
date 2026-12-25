@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { Suspense, lazy, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Eye,
+  Loader2,
   Package,
   Pencil,
   Star,
@@ -38,7 +39,9 @@ import { getProductMargin, getProductRating, getStockHealth, isExpress } from "@
 import { getImageUrl } from "@/lib/image-upload";
 import { formatPersianNumber, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { EditProductDialog } from "./EditProductDialog";
+const EditProductDialog = lazy(() =>
+  import("./EditProductDialog").then((m) => ({ default: m.EditProductDialog }))
+);
 
 interface ProductTableProps {
   products: Product[];
@@ -75,8 +78,9 @@ export function ProductTable({
 
   const deleteMutation = useMutation({
     mutationFn: ProductService.delete,
-    onSuccess: () => {
+    onSuccess: (_data, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.removeQueries({ queryKey: ["product-detail", deletedId] });
       toast.success("محصول با موفقیت حذف شد");
       setDeletingProduct(null);
     },
@@ -342,12 +346,24 @@ export function ProductTable({
                     </TableCell>
 
                     <TableCell className="text-right">
-                      <Badge
-                        variant={product.status === "active" ? "default" : "secondary"}
-                        className="text-xs"
-                      >
-                        {product.status === "active" ? "فعال" : "غیرفعال"}
-                      </Badge>
+                      <div className="flex flex-col items-start gap-1">
+                        <Badge
+                          variant={product.status === "active" ? "default" : "secondary"}
+                          className="text-xs"
+                        >
+                          {product.status === "active" ? "منتشر شده" : "غیرفعال"}
+                        </Badge>
+                        {product.availability === "draft" && (
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 text-muted-foreground">
+                            پیش‌نویس
+                          </Badge>
+                        )}
+                        {product.availability === "discontinued" && (
+                          <Badge variant="outline" className="text-[10px] px-1.5 py-0 bg-destructive/10 text-destructive border-destructive/25">
+                            متوقف‌شده
+                          </Badge>
+                        )}
+                      </div>
                     </TableCell>
 
                     <TableCell className="text-left" onClick={(e) => e.stopPropagation()}>
@@ -390,11 +406,19 @@ export function ProductTable({
       )}
 
       {editingProduct && (
-        <EditProductDialog
-          open={!!editingProduct}
-          onOpenChange={(open) => !open && setEditingProduct(null)}
-          product={editingProduct}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <EditProductDialog
+            open={!!editingProduct}
+            onOpenChange={(open) => !open && setEditingProduct(null)}
+            product={editingProduct}
+          />
+        </Suspense>
       )}
 
       <AlertDialog

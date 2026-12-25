@@ -35,7 +35,7 @@ const formSchema = z.object({
     message: "رمز عبور باید حداقل ۶ کاراکتر باشد.",
   }),
   role: z.string({
-    required_error: "لطفاً یک نقش انتخاب کنید.",
+    error: "لطفاً یک نقش انتخاب کنید.",
   }),
 });
 

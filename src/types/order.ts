@@ -168,3 +168,27 @@ export interface CreateReturnRequest {
   totalRefund: number;
   notes?: string;
 }
+
+/** Query for GET /api/Order/admin/orders with server-side paging and filters. */
+export interface OrderPagedQuery {
+  /** 1-based page number. */
+  page?: number;
+  pageSize?: number;
+  search?: string;
+  status?: Order['status'] | 'all';
+  channel?: OrderChannel | 'all';
+}
+
+export interface OrderPagedResult {
+  items: Order[];
+  totalCount: number;
+  pageIndex: number;
+  pageSize: number;
+  totalPages: number;
+  channelCounts?: Partial<Record<'all' | OrderChannel, number>>;
+  /**
+   * true  → backend returned a paged envelope ({ items, totalCount }).
+   * false → backend returned a plain array; callers should filter/paginate client-side.
+   */
+  serverPaged: boolean;
+}

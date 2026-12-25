@@ -38,18 +38,64 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     rollupOptions: {
+      onwarn(warning, warn) {
+        const normalizedId = warning.id?.replace(/\\/g, "/");
+        if (
+          warning.code === "INVALID_ANNOTATION" &&
+          normalizedId?.includes("node_modules/zod")
+        ) {
+          return;
+        }
+        warn(warning);
+      },
       output: {
-        // Isolate heavy charting & map vendor code into dedicated lazy chunks
-        // so non-analytics pages (Products, Orders, Banners, Categories) pay 0 bytes for them.
+        // Isolate heavy vendor code into dedicated cacheable chunks so page bundles stay lean
+        // and non-analytics pages pay 0 bytes for charts/maps/motion.
         manualChunks(id) {
-          if (id.includes("node_modules/recharts") || id.includes("node_modules/d3-") || id.includes("node_modules/victory-vendor")) {
+          const normalized = id.replace(/\\/g, "/");
+          if (!normalized.includes("node_modules/")) return;
+
+          if (
+            normalized.includes("node_modules/recharts/") ||
+            normalized.includes("node_modules/d3-") ||
+            normalized.includes("node_modules/victory-vendor/")
+          ) {
             return "vendor-charts";
           }
-          if (id.includes("node_modules/leaflet")) {
+          if (normalized.includes("node_modules/leaflet/")) {
             return "vendor-maps";
           }
-          if (id.includes("node_modules/framer-motion")) {
+          if (normalized.includes("node_modules/framer-motion/")) {
             return "vendor-motion";
+          }
+          if (
+            normalized.includes("node_modules/react/") ||
+            normalized.includes("node_modules/react-dom/") ||
+            normalized.includes("node_modules/react-router-dom/") ||
+            normalized.includes("node_modules/react-router/") ||
+            normalized.includes("node_modules/scheduler/")
+          ) {
+            return "vendor-react";
+          }
+          if (normalized.includes("node_modules/@radix-ui/")) {
+            return "vendor-radix";
+          }
+          if (
+            normalized.includes("node_modules/@tanstack/react-query/") ||
+            normalized.includes("node_modules/@tanstack/query-core/") ||
+            normalized.includes("node_modules/axios/")
+          ) {
+            return "vendor-query";
+          }
+          if (
+            normalized.includes("node_modules/react-hook-form/") ||
+            normalized.includes("node_modules/@hookform/resolvers/") ||
+            normalized.includes("node_modules/zod/")
+          ) {
+            return "vendor-forms";
+          }
+          if (normalized.includes("node_modules/lucide-react/")) {
+            return "vendor-icons";
           }
         },
       },

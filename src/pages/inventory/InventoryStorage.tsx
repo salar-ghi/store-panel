@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query';
-import { useForm } from 'react-hook-form';
+import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
 import { toast } from 'sonner';
@@ -89,7 +89,7 @@ const spaceSchema = z.object({
 type SpaceForm = z.infer<typeof spaceSchema>;
 
 const zoneSchema = z.object({
-  spaceId: z.coerce.number({ required_error: 'فضا را انتخاب کنید' }),
+  spaceId: z.coerce.number({ error: 'فضا را انتخاب کنید' }),
   name: z.string().min(2, 'نام حداقل ۲ کاراکتر'),
   code: z.string().optional(),
   description: z.string().optional(),
@@ -97,7 +97,7 @@ const zoneSchema = z.object({
 type ZoneForm = z.infer<typeof zoneSchema>;
 
 const shelfSchema = z.object({
-  spaceId: z.coerce.number({ required_error: 'فضا را انتخاب کنید' }),
+  spaceId: z.coerce.number({ error: 'فضا را انتخاب کنید' }),
   zoneId: z.coerce.number().optional(),
   code: z.string().min(1, 'کد قفسه الزامی است'),
   name: z.string().optional(),
@@ -368,7 +368,7 @@ function SpacesTab({
   const [spaceToDelete, setSpaceToDelete] = useState<StorageSpace | null>(null);
 
   const form = useForm<SpaceForm>({
-    resolver: zodResolver(spaceSchema),
+    resolver: zodResolver(spaceSchema) as Resolver<SpaceForm>,
     defaultValues: { name: '', type: 'store_floor', code: '', address: '', description: '', capacity: 0 },
   });
 
@@ -696,7 +696,7 @@ function ZonesTab({
   const [zoneToDelete, setZoneToDelete] = useState<StorageZone | null>(null);
 
   const form = useForm<ZoneForm>({
-    resolver: zodResolver(zoneSchema),
+    resolver: zodResolver(zoneSchema) as Resolver<ZoneForm>,
     defaultValues: { spaceId: undefined, name: '', code: '', description: '' },
   });
 
@@ -964,7 +964,7 @@ function ShelvesTab({
   const [shelfToDelete, setShelfToDelete] = useState<Shelf | null>(null);
 
   const form = useForm<ShelfForm>({
-    resolver: zodResolver(shelfSchema),
+    resolver: zodResolver(shelfSchema) as Resolver<ShelfForm>,
     defaultValues: { spaceId: undefined, zoneId: undefined, code: '', name: '', capacity: 0 },
   });
 

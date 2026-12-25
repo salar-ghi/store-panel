@@ -107,10 +107,11 @@ export default function OrdersAnalytics() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [search, setSearch] = useState("");
 
-  const { data: orders = [], isLoading } = useQuery({
-    queryKey: ["orders"],
-    queryFn: () => OrderService.list(),
+  const { data: ordersResult, isLoading } = useQuery({
+    queryKey: ["orders", "paged", "analytics"],
+    queryFn: ({ signal }) => OrderService.listPaged({ page: 1, pageSize: 200 }, { signal }),
   });
+  const orders = useMemo(() => ordersResult?.items ?? [], [ordersResult]);
 
   const filtered = useMemo(() => {
     const start = startOfRange(range);

@@ -38,15 +38,23 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
     enabled: spaceId > 0,
   });
 
-  const { data: shelves = [] } = useQuery({
-    queryKey: ["storage", "shelves", spaceId, zoneId],
-    queryFn: () =>
-      StorageService.getShelves({
-        spaceId: spaceId || undefined,
-        zoneId: zoneId || undefined,
-      }),
+  const { data: allSpaceShelves = [] } = useQuery({
+    queryKey: ["storage", "shelves", spaceId, "all"],
+    queryFn: () => StorageService.getShelves({ spaceId: spaceId || undefined }),
     enabled: spaceId > 0,
   });
+
+  const shelves = zoneId > 0
+    ? (() => {
+        const inZone = allSpaceShelves.filter((sh) => sh.zoneId === zoneId);
+        // Keep the saved shelf selectable even if zone metadata didn't match.
+        if (shelfId > 0 && !inZone.some((sh) => sh.id === shelfId)) {
+          const saved = allSpaceShelves.find((sh) => sh.id === shelfId);
+          return saved ? [saved, ...inZone] : inZone;
+        }
+        return inZone.length > 0 ? inZone : allSpaceShelves;
+      })()
+    : allSpaceShelves;
 
   const selectedSpace = spaces.find((s) => s.id === spaceId);
   const selectedShelf = shelves.find((s) => s.id === shelfId);
@@ -208,7 +216,13 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
         </div>
 
         {/* Live preview of selected shelf */}
-        {selectedSpace && selectedShelf && (
+        {!selectedSpace || !selectedShelf ? (
+          (spaceId <= 0 || shelfId <= 0) && (
+            <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              برای ذخیره محصول، انتخاب فضای ذخیره‌سازی و قفسه الزامی است.
+            </div>
+          )
+        ) : (
           <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 text-sm">

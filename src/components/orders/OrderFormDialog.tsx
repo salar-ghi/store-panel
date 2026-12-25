@@ -1,10 +1,12 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Order, OrderChannel, OrderChannelLabels, OrderItem, computeOrderTotals, validatePosShiftSelection } from "@/types/order";
 import { Product } from "@/types/product";
 import { Category } from "@/types/category";
 import { Brand } from "@/types/brand";
+import { CategoryService } from "@/services/category-service";
+import { BrandService } from "@/services/brand-service";
 import { OrderDiscount, PaymentSplit } from "@/types/payment";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -43,6 +45,7 @@ import {
   Wallet,
   FileText,
   CheckCircle2,
+  Loader2,
   Store,
   AlertTriangle,
 } from "lucide-react";
@@ -58,10 +61,19 @@ interface OrderFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   order?: Order | null;
-  products: Product[];
-  categories: Category[];
-  brands: Brand[];
-  onSave: (order: Omit<Order, "id" | "date" | "status">) => void;
+  categories?: Category[];
+  brands?: Brand[];
+  onSave: (
+    order: Omit<Order, "id" | "date" | "status">,
+    options?: { idempotencyKey?: string },
+  ) => void | Promise<unknown>;
+}
+
+function generateIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 interface SelectedItem {
@@ -76,12 +88,50 @@ export function OrderFormDialog({
   open,
   onOpenChange,
   order,
-  products,
-  categories,
-  brands,
+  categories: categoriesProp,
+  brands: brandsProp,
   onSave,
 }: OrderFormDialogProps) {
   const [step, setStep] = useState<Step>("customer");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef<boolean>(false);
+  const idempotencyKeyRef = useRef<string>(open ? generateIdempotencyKey() : "");
+  const [visibleProducts, setVisibleProducts] = useState<Product[]>([]);
+  const [selectedProductCache, setSelectedProductCache] = useState<Record<number, Product>>({});
+
+  useEffect(() => {
+    if (open && !idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateIdempotencyKey();
+    }
+    if (!open) {
+      idempotencyKeyRef.current = "";
+    }
+  }, [open]);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen && isSubmittingRef.current) return;
+    onOpenChange(nextOpen);
+  };
+
+  // Fetch taxonomy only when the dialog is actually opened (and caller didn't pass them).
+  const { data: fetchedCategories = [] } = useQuery({
+    queryKey: ["categories"],
+    queryFn: () => CategoryService.getAllCategories(),
+    enabled: open && !categoriesProp,
+    staleTime: 5 * 60 * 1000,
+  });
+  const { data: fetchedBrands = [] } = useQuery({
+    queryKey: ["brands"],
+    queryFn: () => BrandService.getAll(),
+    enabled: open && !brandsProp,
+    staleTime: 5 * 60 * 1000,
+  });
+  const categories = categoriesProp ?? fetchedCategories;
+  const brands = brandsProp ?? fetchedBrands;
+
+  const handleVisibleProductsChange = useCallback((items: Product[]) => {
+    setVisibleProducts(items);
+  }, []);
 
   const [customerData, setCustomerData] = useState<PickedCustomer>({
     firstName: "",
@@ -140,6 +190,7 @@ export function OrderFormDialog({
   const { data: spaces = [] } = useQuery({
     queryKey: ["storage", "spaces"],
     queryFn: () => StorageService.getSpaces(),
+    enabled: open,
   });
 
   const scope = useMemo(
@@ -147,35 +198,37 @@ export function OrderFormDialog({
     [scopeSpaceId]
   );
 
+  // Deduplicated pool of currently visible search results plus any already-selected products.
+  const trackedProducts = useMemo(() => {
+    const map = new Map<number, Product>();
+    for (const p of Object.values(selectedProductCache)) map.set(p.id, p);
+    for (const p of visibleProducts) map.set(p.id, p);
+    return Array.from(map.values());
+  }, [selectedProductCache, visibleProducts]);
+
   useEffect(() => {
-    if (!open) return;
+    if (!open || trackedProducts.length === 0) return;
     let cancelled = false;
     (async () => {
-      // Seed the inventory engine from the real product list before querying,
-      // otherwise availableMap is empty and the product list is filtered out.
-      await InventoryEngine.seed(products);
+      await InventoryEngine.seed(trackedProducts);
       const map = await InventoryEngine.getAvailableMap(
-        products.map((p) => p.id),
+        trackedProducts.map((p) => p.id),
         scope,
       );
       if (cancelled) return;
-      // Fallback: when the engine has no per-shelf breakdown for a product
-      // (no shelves configured, or no space scope selected), use the product's
-      // own stock quantity so it can still be sold. When a specific space is
-      // scoped, keep the engine's value (0 means "not stocked in that space").
-      const merged: Record<number, number> = { ...map };
-      for (const p of products) {
-        const engineVal = merged[p.id];
+      const updates: Record<number, number> = { ...map };
+      for (const p of trackedProducts) {
+        const engineVal = updates[p.id];
         if (engineVal === undefined || (!scope && engineVal === 0)) {
-          merged[p.id] = p.stock?.quantity ?? p.stockQuantity ?? 0;
+          updates[p.id] = p.stock?.quantity ?? p.stockQuantity ?? 0;
         }
       }
-      setAvailableMap(merged);
+      setAvailableMap((prev) => ({ ...prev, ...updates }));
     })();
     return () => {
       cancelled = true;
     };
-  }, [open, products, scope]);
+  }, [open, trackedProducts, scope]);
 
   useEffect(() => {
     if (!open) return;
@@ -265,7 +318,12 @@ export function OrderFormDialog({
     }
   }, [open, order]);
 
-  const handleProductSelect = (productId: number, quantity: number) => {
+  const handleProductSelect = (productId: number, quantity: number, product?: Product) => {
+    if (product && quantity > 0) {
+      setSelectedProductCache((prev) =>
+        prev[productId] === product ? prev : { ...prev, [productId]: product }
+      );
+    }
     setSelectedItems((prev) => {
       const newMap = new Map(prev);
       if (quantity === 0) {
@@ -290,10 +348,28 @@ export function OrderFormDialog({
   const orderItems: OrderItem[] = useMemo(() => {
     const items: OrderItem[] = [];
     selectedItems.forEach((sel, productId) => {
-      const product = products.find((p) => p.id === productId);
-      if (!product) return;
+      const product =
+        selectedProductCache[productId] ??
+        visibleProducts.find((p) => p.id === productId);
       const locs = locationsByProduct[productId] ?? [];
       const loc = locs.find((l) => l.shelfId === sel.shelfId);
+      if (!product) {
+        // Fallback to existing order line metadata when editing an order whose item isn't in current search page.
+        const existing = order?.items.find((i) => i.productId === productId);
+        if (!existing) return;
+        items.push({
+          ...existing,
+          quantity: sel.quantity,
+          totalPrice: Math.round(existing.unitPrice * sel.quantity),
+          spaceId: loc?.spaceId ?? existing.spaceId,
+          spaceName: loc?.spaceName ?? existing.spaceName,
+          zoneId: loc?.zoneId ?? existing.zoneId,
+          zoneName: loc?.zoneName ?? existing.zoneName,
+          shelfId: loc?.shelfId ?? existing.shelfId,
+          shelfCode: loc?.shelfCode ?? existing.shelfCode,
+        });
+        return;
+      }
       const isWeight =
         product.salesUnit?.mode === "weight" || product.salesUnit?.mode === "both";
       const weightPrice = product.salesUnit?.pricePerWeightUnit;
@@ -322,7 +398,7 @@ export function OrderFormDialog({
       });
     });
     return items;
-  }, [selectedItems, products, locationsByProduct]);
+  }, [selectedItems, selectedProductCache, visibleProducts, order?.items, locationsByProduct]);
 
   const subtotal = orderItems.reduce((sum, item) => sum + item.totalPrice, 0);
   const discountAmount = computeDiscountAmount(subtotal, discount);
@@ -396,7 +472,8 @@ export function OrderFormDialog({
     return true;
   }, [step, customerData, orderItems, payments, channel, cashierShiftId, isEditing, isShiftsLoading, openShifts]);
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (isSubmittingRef.current) return;
     if (
       !customerData.firstName.trim() ||
       !customerData.lastName.trim() ||
@@ -468,29 +545,45 @@ export function OrderFormDialog({
     }
 
     const customer = `${customerData.firstName.trim()} ${customerData.lastName.trim()}`.trim();
-    onSave({
-      customerId: customerData.id,
-      customer,
-      customerPhone: customerData.phone.trim(),
-      customerAddress: customerAddress.trim(),
-      items: orderItems,
-      total: subtotal,
-      discount,
-      discountCode: discountCode.trim() || undefined,
-      discountAmount,
-      vatRate,
-      vatAmount,
-      shippingAmount: normalizedShipping,
-      finalTotal,
-      payments,
-      paymentStatus,
-      channel,
-      branchId: branchId || undefined,
-      registerId: channel === "physical_pos" ? registerId || undefined : undefined,
-      cashierShiftId: channel === "physical_pos" ? cashierShiftId || undefined : undefined,
-      notes: notes.trim(),
-    });
-    onOpenChange(false);
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const idempotencyKey = !isEditing
+        ? idempotencyKeyRef.current || generateIdempotencyKey()
+        : undefined;
+      if (idempotencyKey) idempotencyKeyRef.current = idempotencyKey;
+      await onSave(
+        {
+          customerId: customerData.id,
+          customer,
+          customerPhone: customerData.phone.trim(),
+          customerAddress: customerAddress.trim(),
+          items: orderItems,
+          total: subtotal,
+          discount,
+          discountCode: discountCode.trim() || undefined,
+          discountAmount,
+          vatRate,
+          vatAmount,
+          shippingAmount: normalizedShipping,
+          finalTotal,
+          payments,
+          paymentStatus,
+          channel,
+          branchId: branchId || undefined,
+          registerId: channel === "physical_pos" ? registerId || undefined : undefined,
+          cashierShiftId: channel === "physical_pos" ? cashierShiftId || undefined : undefined,
+          notes: notes.trim(),
+        },
+        idempotencyKey ? { idempotencyKey } : undefined,
+      );
+      onOpenChange(false);
+    } catch {
+      // Error toast is shown by onSave; keep dialog open so the operator can retry safely.
+    } finally {
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const goNext = () => {
@@ -516,7 +609,7 @@ export function OrderFormDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-5xl max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
@@ -740,7 +833,6 @@ export function OrderFormDialog({
           {/* Step 2: products */}
           <TabsContent value="products" className="pt-2">
             <ProductSelector
-              products={products}
               categories={categories}
               brands={brands}
               selectedProducts={
@@ -749,6 +841,7 @@ export function OrderFormDialog({
                 )
               }
               onProductSelect={handleProductSelect}
+              onVisibleProductsChange={handleVisibleProductsChange}
               availableMap={availableMap}
               scopeLabel={scopeLabel}
             />
@@ -954,19 +1047,24 @@ export function OrderFormDialog({
               </div>
             )}
           </div>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={isSubmitting}>
             انصراف
           </Button>
           {!isFirst && (
-            <Button variant="outline" onClick={goBack}>
+            <Button variant="outline" onClick={goBack} disabled={isSubmitting}>
               مرحله قبل
             </Button>
           )}
           {!isLast ? (
-            <Button onClick={goNext}>مرحله بعد</Button>
+            <Button onClick={goNext} disabled={isSubmitting}>مرحله بعد</Button>
           ) : (
-            <Button onClick={handleSubmit}>
-              {isEditing ? "ذخیره تغییرات" : "ثبت نهایی سفارش"}
+            <Button onClick={handleSubmit} disabled={isSubmitting}>
+              {isSubmitting && <Loader2 className="ml-1.5 h-4 w-4 animate-spin" />}
+              {isSubmitting
+                ? "در حال ثبت..."
+                : isEditing
+                ? "ذخیره تغییرات"
+                : "ثبت نهایی سفارش"}
             </Button>
           )}
         </DialogFooter>

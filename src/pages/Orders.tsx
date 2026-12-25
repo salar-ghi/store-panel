@@ -1,8 +1,8 @@
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Search, Plus, Edit, Eye, Loader2, Globe, Monitor, Truck, PackageCheck, Store, Phone, ShoppingBag } from "lucide-react";
-import { useState } from "react";
-import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import {
   Table,
   TableBody,
@@ -21,20 +21,38 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { DataTablePagination } from "@/components/ui/data-table-pagination";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
-import { Order, OrderChannel, OrderChannelLabels } from "@/types/order";
-import { OrderFormDialog } from "@/components/orders/OrderFormDialog";
+import { Order, OrderChannel, OrderChannelLabels, OrderPagedQuery, OrderPagedResult } from "@/types/order";
 import { OrderItemsTable } from "@/components/orders/OrderItemsTable";
 import { OrderService } from "@/services/order-service";
-import { ProductService } from "@/services/product-service";
-import { CategoryService } from "@/services/category-service";
-import { BrandService } from "@/services/brand-service";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { financeKeys } from "@/hooks/use-finance";
 import { CashRegister } from "@/types/finance";
 
+const OrderFormDialog = lazy(() =>
+  import("@/components/orders/OrderFormDialog").then((m) => ({
+    default: m.OrderFormDialog,
+  }))
+);
+
+const DEFAULT_PAGE_SIZE = 20;
+const PAGE_SIZE_OPTIONS = [10, 20, 50];
+const ALL_ORDERS_KEY = ["orders", "paged", "all"] as const;
+
 export default function Orders() {
   const [searchTerm, setSearchTerm] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [statusFilter, setStatusFilter] = useState<"all" | Order["status"]>("all");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [showRejectDialog, setShowRejectDialog] = useState(false);
@@ -43,51 +61,78 @@ export default function Orders() {
   const [editingOrder, setEditingOrder] = useState<Order | null>(null);
   const [channelFilter, setChannelFilter] = useState<"all" | OrderChannel>("all");
 
+  const debouncedSearch = useDebouncedValue(searchTerm, 300);
+
   const queryClient = useQueryClient();
   const refreshOrders = () => queryClient.invalidateQueries({ queryKey: ["orders"] });
 
-  // Real data from server — no mocks anywhere.
-  const { data: orders = [], isLoading: ordersLoading } = useQuery({
-    queryKey: ["orders"],
-    queryFn: () => OrderService.list(),
+  const serverQuery: OrderPagedQuery = {
+    page,
+    pageSize,
+    search: debouncedSearch,
+    status: statusFilter,
+    channel: channelFilter,
+  };
+
+  // Once the backend is known to return a plain array, cache it once and filter/paginate locally.
+  const clientMode = OrderService.pagingSupport === "client";
+  const {
+    data: ordersResult,
+    isLoading: ordersLoading,
+    isFetching: ordersFetching,
+  } = useQuery<OrderPagedResult>({
+    queryKey: clientMode ? ALL_ORDERS_KEY : ["orders", "paged", serverQuery],
+    queryFn: ({ signal }) => OrderService.listPaged(clientMode ? {} : serverQuery, { signal }),
+    placeholderData: keepPreviousData,
   });
-  const { data: products = [] } = useQuery({
-    queryKey: ["products"],
-    queryFn: () => ProductService.getAll(),
-    staleTime: 60 * 1000,
-  });
-  const { data: categories = [] } = useQuery({
-    queryKey: ["categories"],
-    queryFn: () => CategoryService.getAllCategories(),
-    staleTime: 5 * 60 * 1000,
-  });
-  const { data: brands = [] } = useQuery({
-    queryKey: ["brands"],
-    queryFn: () => BrandService.getAll(),
-    staleTime: 5 * 60 * 1000,
-  });
+
+  useEffect(() => {
+    if (ordersResult && !ordersResult.serverPaged) {
+      queryClient.setQueryData(ALL_ORDERS_KEY, ordersResult);
+    }
+  }, [ordersResult, queryClient]);
+
+  const serverPaged = ordersResult?.serverPaged ?? false;
+  const rawOrders = useMemo(() => ordersResult?.items ?? [], [ordersResult]);
 
   const orderChannel = (order: Order): OrderChannel =>
     order.channel ?? (order.basketId ? "online" : "panel");
 
-  const filteredOrders = orders.filter(
-    (order) =>
-      (channelFilter === "all" || orderChannel(order) === channelFilter) &&
-      (order.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.customer.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      order.items.some((item) =>
-        item.productName.toLowerCase().includes(searchTerm.toLowerCase())
-      ))
-  );
+  const clientFilteredOrders = useMemo(() => {
+    if (serverPaged) return rawOrders;
+    const q = debouncedSearch.trim().toLowerCase();
+    return rawOrders.filter((order) => {
+      if (channelFilter !== "all" && orderChannel(order) !== channelFilter) return false;
+      if (statusFilter !== "all" && order.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        order.id.toLowerCase().includes(q) ||
+        order.customer.toLowerCase().includes(q) ||
+        order.items.some((item) => item.productName.toLowerCase().includes(q))
+      );
+    });
+  }, [serverPaged, rawOrders, debouncedSearch, channelFilter, statusFilter]);
 
-  const channelCounts = {
-    all: orders.length,
-    online: orders.filter((o) => orderChannel(o) === "online").length,
-    physical_pos: orders.filter((o) => orderChannel(o) === "physical_pos").length,
-    phone: orders.filter((o) => orderChannel(o) === "phone").length,
-    marketplace: orders.filter((o) => orderChannel(o) === "marketplace").length,
-    panel: orders.filter((o) => orderChannel(o) === "panel").length,
-  };
+  const totalCount = serverPaged ? ordersResult?.totalCount ?? 0 : clientFilteredOrders.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const displayedOrders = serverPaged
+    ? rawOrders
+    : clientFilteredOrders.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const channelCounts = useMemo(() => {
+    if (serverPaged) {
+      return ordersResult?.channelCounts;
+    }
+    return {
+      all: rawOrders.length,
+      online: rawOrders.filter((o) => orderChannel(o) === "online").length,
+      physical_pos: rawOrders.filter((o) => orderChannel(o) === "physical_pos").length,
+      phone: rawOrders.filter((o) => orderChannel(o) === "phone").length,
+      marketplace: rawOrders.filter((o) => orderChannel(o) === "marketplace").length,
+      panel: rawOrders.filter((o) => orderChannel(o) === "panel").length,
+    };
+  }, [serverPaged, ordersResult?.channelCounts, rawOrders]);
 
   const getChannelBadge = (order: Order) => {
     const channel = orderChannel(order);
@@ -186,21 +231,25 @@ export default function Orders() {
   };
 
   const handleSaveOrder = async (
-    orderData: Omit<Order, "id" | "date" | "status">
+    orderData: Omit<Order, "id" | "date" | "status">,
+    options?: { idempotencyKey?: string },
   ) => {
     try {
       if (editingOrder) {
         await OrderService.update(editingOrder.id, orderData as any);
         toast.success(`سفارش ${editingOrder.id} ویرایش شد.`);
       } else {
-        const created = await OrderService.create({
-          ...(orderData as any),
-          channel: orderData.channel ?? "panel",
-          branchId: orderData.branchId,
-          registerId: orderData.registerId,
-          cashierShiftId: orderData.cashierShiftId,
-          discountCode: orderData.discountCode,
-        });
+        const created = await OrderService.create(
+          {
+            ...(orderData as any),
+            channel: orderData.channel ?? "panel",
+            branchId: orderData.branchId,
+            registerId: orderData.registerId,
+            cashierShiftId: orderData.cashierShiftId,
+            discountCode: orderData.discountCode,
+          },
+          { idempotencyKey: options?.idempotencyKey },
+        );
         if (orderData.discountCode) {
           queryClient.invalidateQueries({ queryKey: ["discounts"] });
         }
@@ -217,17 +266,25 @@ export default function Orders() {
           Boolean(linkedRegister?.financeAccountId) ||
           Boolean(created.payments?.some((p) => (p as { financeAccountId?: string }).financeAccountId));
         if (resolvedBranchId || hasAnyFinanceAccount) {
-          OrderService.syncPaymentsToFinance(
-            created,
-            resolvedBranchId,
-            linkedRegister?.financeAccountId,
-          ).catch(() => undefined);
+          try {
+            await OrderService.syncPaymentsToFinance(
+              created,
+              resolvedBranchId,
+              linkedRegister?.financeAccountId,
+            );
+          } catch (syncErr) {
+            console.error("[orders] finance sync failed:", syncErr);
+            toast.warning(
+              `سفارش ${created.id} ثبت شد، اما ثبت خودکار تراکنش مالی ناموفق بود. لطفاً از بخش مالی بررسی کنید.`,
+            );
+          }
         }
         toast.success(`سفارش ${created.id} ایجاد شد.`);
       }
       refreshOrders();
     } catch (err: any) {
       toast.error(err?.response?.data?.message || "خطا در ذخیره سفارش");
+      throw err;
     }
   };
 
@@ -312,15 +369,39 @@ export default function Orders() {
               key={tab.key}
               size="sm"
               variant={channelFilter === tab.key ? "default" : "ghost"}
-              onClick={() => setChannelFilter(tab.key)}
+              onClick={() => {
+                setChannelFilter(tab.key);
+                setPage(1);
+              }}
             >
               {tab.label}
-              <Badge variant="secondary" className="mr-2">
-                {channelCounts[tab.key]}
-              </Badge>
+              {(channelCounts?.[tab.key] !== undefined || (serverPaged && channelFilter === tab.key)) && (
+                <Badge variant="secondary" className="mr-2">
+                  {channelCounts?.[tab.key] ?? totalCount}
+                </Badge>
+              )}
             </Button>
           ))}
         </div>
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => {
+            setStatusFilter(v as "all" | Order["status"]);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-44">
+            <SelectValue placeholder="وضعیت سفارش" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">همه وضعیت‌ها</SelectItem>
+            <SelectItem value="pending">در انتظار بررسی</SelectItem>
+            <SelectItem value="approved">تایید شده</SelectItem>
+            <SelectItem value="shipped">ارسال شده</SelectItem>
+            <SelectItem value="delivered">تحویل داده شده</SelectItem>
+            <SelectItem value="rejected">رد شده</SelectItem>
+          </SelectContent>
+        </Select>
         <div className="relative flex-1">
           <Search className="absolute right-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
@@ -328,7 +409,10 @@ export default function Orders() {
             placeholder="جستجوی سفارش‌ها..."
             className="w-full pr-8"
             value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            onChange={(e) => {
+              setSearchTerm(e.target.value);
+              setPage(1);
+            }}
           />
         </div>
       </div>
@@ -337,10 +421,13 @@ export default function Orders() {
         <div className="flex h-[50vh] items-center justify-center rounded-md border border-dashed">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
-      ) : filteredOrders.length > 0 ? (
+      ) : displayedOrders.length > 0 ? (
         <Card className="animate-fade-in">
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between">
             <CardTitle>لیست سفارش‌ها</CardTitle>
+            {ordersFetching && !ordersLoading && (
+              <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" aria-label="در حال به‌روزرسانی" />
+            )}
           </CardHeader>
           <CardContent>
             <Table>
@@ -357,7 +444,7 @@ export default function Orders() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {filteredOrders.map((order) => (
+                {displayedOrders.map((order) => (
                   <TableRow key={order.id}>
                     <TableCell className="font-medium">{order.id}</TableCell>
                     <TableCell>{order.customer}</TableCell>
@@ -437,6 +524,20 @@ export default function Orders() {
                 ))}
               </TableBody>
             </Table>
+            {totalCount > 0 && (
+              <DataTablePagination
+                pageIndex={currentPage}
+                pageSize={pageSize}
+                totalCount={totalCount}
+                pageSizeOptions={PAGE_SIZE_OPTIONS}
+                onPageChange={setPage}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setPage(1);
+                }}
+                isLoading={ordersFetching}
+              />
+            )}
           </CardContent>
         </Card>
       ) : (
@@ -565,16 +666,23 @@ export default function Orders() {
         </DialogContent>
       </Dialog>
 
-      {/* Create/Edit Order Dialog */}
-      <OrderFormDialog
-        open={showFormDialog}
-        onOpenChange={setShowFormDialog}
-        order={editingOrder}
-        products={products}
-        categories={categories}
-        brands={brands}
-        onSave={handleSaveOrder}
-      />
+      {/* Create/Edit Order Dialog (lazy-loaded on first open) */}
+      {showFormDialog && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <OrderFormDialog
+            open={showFormDialog}
+            onOpenChange={setShowFormDialog}
+            order={editingOrder}
+            onSave={handleSaveOrder}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

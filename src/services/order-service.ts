@@ -1,5 +1,12 @@
 import apiClient from '@/lib/api-client';
-import { CreateOrderRequest, CreateReturnRequest, Order } from '@/types/order';
+import {
+  CreateOrderRequest,
+  CreateReturnRequest,
+  Order,
+  OrderChannel,
+  OrderPagedQuery,
+  OrderPagedResult,
+} from '@/types/order';
 import { FinanceService } from './finance-service';
 import { Transaction } from '@/types/finance';
 
@@ -23,13 +30,107 @@ function toFinanceMethod(method: string): Transaction['method'] {
   }
 }
 
+export type OrderPagingSupport = 'unknown' | 'server' | 'client';
+
+function extractOrderList(payload: unknown): Order[] {
+  if (Array.isArray(payload)) return payload as Order[];
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    const list = obj.items ?? obj.data ?? obj.result ?? obj.value;
+    if (Array.isArray(list)) return list as Order[];
+  }
+  return [];
+}
+
+/** Builds clean query params for paged order listing, omitting empty/default filters. */
+export function buildOrderQueryParams(query: OrderPagedQuery): Record<string, unknown> {
+  const page = Math.max(1, query.page ?? 1);
+  const pageSize = Math.max(1, query.pageSize ?? 20);
+  const params: Record<string, unknown> = {
+    page,
+    pageIndex: page,
+    pageSize,
+  };
+  const search = query.search?.trim();
+  if (search) params.search = search;
+  if (query.status && query.status !== 'all') params.status = query.status;
+  if (query.channel && query.channel !== 'all') params.channel = query.channel;
+  return params;
+}
+
 export const OrderService = {
+  /**
+   * Whether GET /api/Order/admin/orders honours paging params.
+   * Flips to `client` the first time the backend returns a plain array so callers
+   * can cache it once and paginate locally instead of re-fetching on every page change.
+   */
+  pagingSupport: 'unknown' as OrderPagingSupport,
+
   list: async (): Promise<Order[]> => {
-    const res = await apiClient.get<Order[]>('/api/Order/admin/orders');
-    return res.data;
+    const res = await apiClient.get<unknown>('/api/Order/admin/orders');
+    return extractOrderList(res.data);
   },
-  create: async (payload: CreateOrderRequest): Promise<Order> => {
-    const res = await apiClient.post<Order>('/api/Order/admin/orders', payload);
+
+  listPaged: async (
+    query: OrderPagedQuery = {},
+    options?: { signal?: AbortSignal },
+  ): Promise<OrderPagedResult> => {
+    const params = buildOrderQueryParams(query);
+    const page = params.page as number;
+    const pageSize = params.pageSize as number;
+
+    const res = await apiClient.get<unknown>('/api/Order/admin/orders', {
+      params,
+      signal: options?.signal,
+    });
+    const data = res.data;
+
+    if (Array.isArray(data)) {
+      OrderService.pagingSupport = 'client';
+      return {
+        items: data as Order[],
+        totalCount: data.length,
+        pageIndex: 1,
+        pageSize: data.length,
+        totalPages: 1,
+        serverPaged: false,
+      };
+    }
+
+    OrderService.pagingSupport = 'server';
+    const obj = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
+    const items = extractOrderList(obj);
+    const rawTotal = obj.totalCount ?? obj.total ?? obj.count;
+    const totalCount = typeof rawTotal === 'number' ? rawTotal : items.length;
+    const rawSize = obj.pageSize;
+    const resolvedSize = typeof rawSize === 'number' && rawSize > 0 ? rawSize : pageSize;
+    const rawPage = obj.page ?? obj.pageIndex;
+    const rawCounts = obj.channelCounts;
+
+    return {
+      items,
+      totalCount,
+      pageIndex: typeof rawPage === 'number' && rawPage > 0 ? rawPage : page,
+      pageSize: resolvedSize,
+      totalPages:
+        typeof obj.totalPages === 'number' && obj.totalPages > 0
+          ? obj.totalPages
+          : Math.max(1, Math.ceil(totalCount / resolvedSize)),
+      channelCounts:
+        rawCounts && typeof rawCounts === 'object'
+          ? (rawCounts as Partial<Record<'all' | OrderChannel, number>>)
+          : undefined,
+      serverPaged: true,
+    };
+  },
+  create: async (
+    payload: CreateOrderRequest,
+    options?: { idempotencyKey?: string },
+  ): Promise<Order> => {
+    const config = options?.idempotencyKey
+      ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
+      : undefined;
+    const res = await apiClient.post<Order>('/api/Order/admin/orders', payload, config);
     return res.data;
   },
   update: async (id: string, payload: Partial<CreateOrderRequest>): Promise<Order> => {

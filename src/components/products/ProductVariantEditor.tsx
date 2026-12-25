@@ -67,13 +67,12 @@ export function ProductVariantEditor({ variants, onChange }: ProductVariantEdito
   };
 
   const handleUpdateVariant = (index: number, field: keyof ProductVariant, value: any) => {
-    const newVariants = [...variants];
-    (newVariants[index] as any)[field] = value;
-    onChange(newVariants);
+    onChange(
+      variants.map((v, i) => (i === index ? { ...v, [field]: value } : v)),
+    );
   };
 
   const handleAddOption = (variantIndex: number, option?: Partial<ProductVariantOption>) => {
-    const newVariants = [...variants];
     const newOption: ProductVariantOption = {
       name: option?.name || '',
       value: option?.value || '',
@@ -81,25 +80,41 @@ export function ProductVariantEditor({ variants, onChange }: ProductVariantEdito
       stockQuantity: option?.stockQuantity || 0,
       isAvailable: true,
     };
-    newVariants[variantIndex].options.push(newOption);
-    onChange(newVariants);
+    onChange(
+      variants.map((v, i) =>
+        i === variantIndex ? { ...v, options: [...v.options, newOption] } : v,
+      ),
+    );
   };
 
   const handleUpdateOption = (
-    variantIndex: number, 
-    optionIndex: number, 
-    field: keyof ProductVariantOption, 
-    value: any
+    variantIndex: number,
+    optionIndex: number,
+    field: keyof ProductVariantOption,
+    value: any,
   ) => {
-    const newVariants = [...variants];
-    (newVariants[variantIndex].options[optionIndex] as any)[field] = value;
-    onChange(newVariants);
+    onChange(
+      variants.map((v, i) =>
+        i === variantIndex
+          ? {
+              ...v,
+              options: v.options.map((o, j) =>
+                j === optionIndex ? { ...o, [field]: value } : o,
+              ),
+            }
+          : v,
+      ),
+    );
   };
 
   const handleRemoveOption = (variantIndex: number, optionIndex: number) => {
-    const newVariants = [...variants];
-    newVariants[variantIndex].options.splice(optionIndex, 1);
-    onChange(newVariants);
+    onChange(
+      variants.map((v, i) =>
+        i === variantIndex
+          ? { ...v, options: v.options.filter((_, j) => j !== optionIndex) }
+          : v,
+      ),
+    );
   };
 
   const renderQuickAdd = (variant: ProductVariant, variantIndex: number) => {

@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { UserService } from '@/services/user-service';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -49,14 +50,29 @@ export function CustomerPicker({ value, onChange }: CustomerPickerProps) {
     address: '',
   });
 
-  const { data: users = [], isLoading } = useQuery({
-    queryKey: ['users'],
-    queryFn: UserService.getAllUsers,
-    staleTime: 5 * 60 * 1000,
+  const debouncedQuery = useDebouncedValue(query, 300);
+
+  const { data: usersPage, isLoading, isFetching } = useQuery({
+    queryKey: ['users', 'picker', debouncedQuery.trim()],
+    queryFn: ({ signal }) =>
+      UserService.getPagedUsers(
+        {
+          pageIndex: 1,
+          pageSize: 20,
+          search: debouncedQuery.trim() || undefined,
+        },
+        { signal },
+      ),
+    placeholderData: keepPreviousData,
+    staleTime: 60 * 1000,
   });
+  const users = useMemo(() => usersPage?.items ?? [], [usersPage]);
+  const totalUsers = usersPage?.totalCount ?? users.length;
+
   const { data: roles = [] } = useQuery({
     queryKey: ['roles'],
     queryFn: UserService.getAllRoles,
+    enabled: showCreate,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -197,7 +213,7 @@ export function CustomerPicker({ value, onChange }: CustomerPickerProps) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
-            {isLoading && (
+            {(isLoading || isFetching) && (
               <Loader2 className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
             )}
           </div>
@@ -207,7 +223,7 @@ export function CustomerPicker({ value, onChange }: CustomerPickerProps) {
               <span>
                 {query.trim() ? 'نتایج جستجو' : `مشتریان اخیر (${results.length})`}
               </span>
-              <span>{users.length} کاربر در سیستم</span>
+              <span>{totalUsers} کاربر در سیستم</span>
             </div>
             <ScrollArea className="max-h-[260px]">
               {results.length === 0 ? (

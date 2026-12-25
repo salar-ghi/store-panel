@@ -28,7 +28,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { z } from "zod";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
@@ -239,7 +239,7 @@ export function DiscountForm({ open, onOpenChange, discount }: DiscountFormProps
   const isEditing = Boolean(discount);
 
   const form = useForm<DiscountFormValues>({
-    resolver: zodResolver(discountFormSchema),
+    resolver: zodResolver(discountFormSchema) as Resolver<DiscountFormValues>,
     defaultValues: getFormValuesFromDiscount(discount),
   });
 
@@ -268,18 +268,20 @@ export function DiscountForm({ open, onOpenChange, discount }: DiscountFormProps
     enabled: open && scopeType === "brands",
     staleTime: 5 * 60 * 1000,
   });
-  const { data: products = [], isLoading: loadingProducts } = useQuery({
-    queryKey: ["products"],
-    queryFn: () => ProductService.getAll(),
+  const { data: productsResult, isLoading: loadingProducts } = useQuery({
+    queryKey: ["products", "paged", "discount-scope"],
+    queryFn: ({ signal }) => ProductService.getPaged({ page: 1, pageSize: 50 }, { signal }),
     enabled: open && scopeType === "products",
     staleTime: 5 * 60 * 1000,
   });
-  const { data: users = [], isLoading: loadingUsers } = useQuery({
-    queryKey: ["users"],
-    queryFn: () => UserService.getAllUsers(),
+  const products = productsResult?.items ?? [];
+  const { data: usersResult, isLoading: loadingUsers } = useQuery({
+    queryKey: ["users", "paged", "discount-scope"],
+    queryFn: ({ signal }) => UserService.getPagedUsers({ pageIndex: 1, pageSize: 50 }, { signal }),
     enabled: open && scopeType === "users",
     staleTime: 5 * 60 * 1000,
   });
+  const users = usersResult?.items ?? [];
   const { data: roles = [], isLoading: loadingRoles } = useQuery({
     queryKey: ["roles"],
     queryFn: () => UserService.getAllRoles(),

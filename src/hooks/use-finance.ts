@@ -89,10 +89,11 @@ export function useFinanceBranches(options?: { enabled?: boolean }) {
   });
 }
 
-export function useFinanceAccounts() {
+export function useFinanceAccounts(options?: { enabled?: boolean }) {
   return useQuery<FinancialAccount[]>({
     queryKey: financeKeys.accounts(),
     queryFn: () => FinanceService.getAccounts(),
+    enabled: options?.enabled ?? true,
   });
 }
 

@@ -3,12 +3,12 @@
 // Never creates a new product; product is picked from the existing catalogue.
 
 import { useEffect, useMemo, useState } from 'react';
-import { useForm } from 'react-hook-form';
+import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Plus, PackagePlus, Search, Calendar as CalendarIcon, AlertTriangle, Wallet, FileSpreadsheet } from 'lucide-react';
+import { Plus, PackagePlus, Search, Calendar as CalendarIcon, AlertTriangle, Wallet, FileSpreadsheet, Loader2 } from 'lucide-react';
 
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,7 @@ import { InventoryInputService } from '@/services/inventory-input-service';
 import { CreateStockInputRequest, StockInputPaymentMode } from '@/types/inventory-input';
 import { toPersianDigits } from '@/lib/persian-date';
 import { formatPrice } from '@/lib/format';
+import { useDebouncedValue } from '@/hooks/use-debounced-value';
 import { useFinanceAccounts, useFinanceBranches, invalidateFinanceLedgerAndStatements } from '@/hooks/use-finance';
 import { cn } from '@/lib/utils';
 
@@ -64,7 +65,7 @@ const schema = z
     financeAccountId: z.string().optional(),
     dueDate: z.date().optional(),
     invoiceNumber: z.string().optional(),
-    receivedDate: z.date({ required_error: 'تاریخ ورود الزامی است' }),
+    receivedDate: z.date({ error: 'تاریخ ورود الزامی است' }),
     expiryDate: z.date().optional(),
     notes: z.string().optional(),
   })
@@ -121,11 +122,37 @@ interface AddStockInputDialogProps {
 export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: AddStockInputDialogProps) {
   const qc = useQueryClient();
   const [productSearch, setProductSearch] = useState('');
+  const debouncedProductSearch = useDebouncedValue(productSearch, 300);
 
-  const { data: products = [] } = useQuery({
-    queryKey: ['products'],
-    queryFn: () => ProductService.getAll(),
+  const clientProductPaging = ProductService.pagingSupport === 'client';
+  const { data: productsResult, isFetching: isFetchingProducts } = useQuery({
+    queryKey: clientProductPaging
+      ? ['products', 'paged', 'all']
+      : ['products', 'stock-input-picker', debouncedProductSearch.trim()],
+    queryFn: ({ signal }) =>
+      ProductService.getPaged(
+        clientProductPaging
+          ? {}
+          : { page: 1, pageSize: 20, search: debouncedProductSearch.trim() || undefined },
+        { signal },
+      ),
+    placeholderData: keepPreviousData,
     enabled: open,
+  });
+
+  useEffect(() => {
+    if (productsResult && !productsResult.serverPaged) {
+      qc.setQueryData(['products', 'paged', 'all'], productsResult);
+    }
+  }, [productsResult, qc]);
+
+  const products = useMemo(() => productsResult?.items ?? [], [productsResult]);
+
+  const { data: defaultProductDetail } = useQuery({
+    queryKey: ['product-detail', defaultProductId],
+    queryFn: () => ProductService.getById(defaultProductId!),
+    enabled: open && !!defaultProductId && !products.some((p) => p.id === defaultProductId),
+    staleTime: 60_000,
   });
 
   const { data: suppliers = [] } = useQuery({
@@ -141,10 +168,10 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
   });
 
   const { data: branches = [] } = useFinanceBranches({ enabled: open });
-  const { data: financeAccounts = [] } = useFinanceAccounts();
+  const { data: financeAccounts = [] } = useFinanceAccounts({ enabled: open });
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
+    resolver: zodResolver(schema) as Resolver<FormValues>,
     defaultValues: {
       productId: defaultProductId ?? 0,
       sku: '',
@@ -229,8 +256,10 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
   }, [open, defaultProductId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selectedProduct = useMemo(
-    () => products.find((p) => p.id === Number(watchedProductId)),
-    [products, watchedProductId],
+    () =>
+      products.find((p) => p.id === Number(watchedProductId)) ??
+      (defaultProductDetail?.id === Number(watchedProductId) ? defaultProductDetail : undefined),
+    [products, defaultProductDetail, watchedProductId],
   );
   const isExpiryDisabled = selectedProduct?.hasExpirationDate === false;
 
@@ -241,10 +270,17 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
   }, [isExpiryDisabled]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredProducts = useMemo(() => {
-    if (!productSearch.trim()) return products.slice(0, 50);
-    const q = productSearch.toLowerCase();
-    return products.filter((p) => p.name?.toLowerCase().includes(q)).slice(0, 50);
-  }, [products, productSearch]);
+    const serverPaged = productsResult?.serverPaged ?? false;
+    const base = serverPaged
+      ? products
+      : !productSearch.trim()
+        ? products.slice(0, 20)
+        : products.filter((p) => p.name?.toLowerCase().includes(productSearch.toLowerCase())).slice(0, 20);
+    if (selectedProduct && !base.some((p) => p.id === selectedProduct.id)) {
+      return [selectedProduct, ...base];
+    }
+    return base;
+  }, [productsResult?.serverPaged, products, productSearch, selectedProduct]);
 
   const currencyLabel = currencyShort(form.watch('currency'));
   const watchedShelfId = form.watch('shelfId');
@@ -349,8 +385,11 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
                     placeholder="جستجوی محصول..."
                     value={productSearch}
                     onChange={(e) => setProductSearch(e.target.value)}
-                    className="pr-9"
+                    className="pr-9 pl-9"
                   />
+                  {isFetchingProducts && (
+                    <Loader2 className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                  )}
                 </div>
 
                 <FormField

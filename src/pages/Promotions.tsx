@@ -28,7 +28,7 @@ import { BrandService } from "@/services/brand-service";
 import { ProductService } from "@/services/product-service";
 import { UserService } from "@/services/user-service";
 import { useFinanceBranches } from "@/hooks/use-finance";
-import { Discount, DiscountAllowedChannelLabels } from "@/types/promotion";
+import { Discount, DiscountAllowedChannelLabels, normalizeDiscountScope } from "@/types/promotion";
 import { formatDiscountBranchBadge, formatDiscountScopeBadge } from "@/lib/discount-eval";
 import { formatPersianDateShort, toPersianDigits } from "@/lib/persian-date";
 import { formatPrice } from "@/lib/format";
@@ -54,29 +54,53 @@ export default function Promotions() {
     queryKey: ["discounts"],
     queryFn: () => PromotionService.getAllDiscounts(),
   });
+
+  // Only fetch lookup catalogs that are actually referenced by existing discounts.
+  const neededScopes = useMemo(() => {
+    let categories = false;
+    let brands = false;
+    let products = false;
+    let users = false;
+    let roles = false;
+    for (const d of discounts) {
+      const scope = normalizeDiscountScope(d);
+      if (scope.type === "categories" && scope.categoryIds?.length) categories = true;
+      else if (scope.type === "brands" && scope.brandIds?.length) brands = true;
+      else if (scope.type === "products" && scope.productIds?.length) products = true;
+      else if (scope.type === "users" && scope.userIds?.length) users = true;
+      else if (scope.type === "roles" && scope.roleIds?.length) roles = true;
+    }
+    return { categories, brands, products, users, roles };
+  }, [discounts]);
+
   const { data: categories = [] } = useQuery({
     queryKey: ["categories"],
     queryFn: () => CategoryService.getAllCategories(),
+    enabled: neededScopes.categories,
     staleTime: 5 * 60 * 1000,
   });
   const { data: brands = [] } = useQuery({
     queryKey: ["brands"],
     queryFn: () => BrandService.getAll(),
+    enabled: neededScopes.brands,
     staleTime: 5 * 60 * 1000,
   });
   const { data: products = [] } = useQuery({
     queryKey: ["products"],
     queryFn: () => ProductService.getAll(),
+    enabled: neededScopes.products,
     staleTime: 5 * 60 * 1000,
   });
   const { data: users = [] } = useQuery({
     queryKey: ["users"],
     queryFn: () => UserService.getAllUsers(),
+    enabled: neededScopes.users,
     staleTime: 5 * 60 * 1000,
   });
   const { data: roles = [] } = useQuery({
     queryKey: ["roles"],
     queryFn: () => UserService.getAllRoles(),
+    enabled: neededScopes.roles,
     staleTime: 5 * 60 * 1000,
   });
   const { data: branches = [] } = useFinanceBranches();

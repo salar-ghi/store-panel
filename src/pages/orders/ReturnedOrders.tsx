@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Card } from "@/components/ui/card";
@@ -9,9 +9,14 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { PackageOpen, Search, Plus, ArrowRight, Clock, CheckCircle2, XCircle, Wallet, RefreshCw, Eye, Undo2 } from "lucide-react";
-import { ReturnOrderDialog } from "@/components/orders/ReturnOrderDialog";
+import { PackageOpen, Search, Plus, ArrowRight, Clock, CheckCircle2, XCircle, Wallet, RefreshCw, Eye, Undo2, Loader2 } from "lucide-react";
 import { OrderService } from "@/services/order-service";
+
+const ReturnOrderDialog = lazy(() =>
+  import("@/components/orders/ReturnOrderDialog").then((m) => ({
+    default: m.ReturnOrderDialog,
+  }))
+);
 import { ReturnReasonLabels } from "@/types/order";
 import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -70,14 +75,19 @@ const reasonLabel = (r?: string) => (r ? (ReturnReasonLabels as any)[r] ?? r : "
 
 export default function ReturnedOrders() {
   const navigate = useNavigate();
-  const { data: allOrders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => OrderService.list() });
-  const returnsQ = useQuery({ queryKey: ["order-returns"], queryFn: () => OrderService.listReturns() });
-  const rows = useMemo(() => (returnsQ.data ?? []).map(normalize), [returnsQ.data]);
-
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<"all" | RetStatus>("all");
   const [showDialog, setShowDialog] = useState(false);
   const [selected, setSelected] = useState<ReturnRow | null>(null);
+
+  const { data: ordersResult } = useQuery({
+    queryKey: ["orders", "paged", "returns-picker"],
+    queryFn: () => OrderService.listPaged({ page: 1, pageSize: 20 }),
+    enabled: showDialog,
+  });
+  const allOrders = ordersResult?.items ?? [];
+  const returnsQ = useQuery({ queryKey: ["order-returns"], queryFn: () => OrderService.listReturns() });
+  const rows = useMemo(() => (returnsQ.data ?? []).map(normalize), [returnsQ.data]);
 
   const filtered = rows.filter((r) => {
     const s = q.trim().toLowerCase();
@@ -282,11 +292,21 @@ export default function ReturnedOrders() {
         </SheetContent>
       </Sheet>
 
-      <ReturnOrderDialog
-        open={showDialog}
-        onOpenChange={(o) => { setShowDialog(o); if (!o) returnsQ.refetch(); }}
-        orders={allOrders}
-      />
+      {showDialog && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <ReturnOrderDialog
+            open={showDialog}
+            onOpenChange={(o) => { setShowDialog(o); if (!o) returnsQ.refetch(); }}
+            orders={allOrders}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm, useWatch } from "react-hook-form";
+import { useForm, useWatch, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { UserService } from "@/services/user-service";
@@ -94,7 +94,7 @@ export function UserDetailsDialog({ userId, open, onClose, defaultTab = "profile
   });
 
   const form = useForm<EditValues>({
-    resolver: zodResolver(editSchema),
+    resolver: zodResolver(editSchema) as Resolver<EditValues>,
     defaultValues: {
       firstName: "",
       lastName: "",

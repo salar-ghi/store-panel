@@ -135,7 +135,7 @@ export function ProductList({ onViewProduct }: ProductListProps) {
   const clientMode = ProductService.pagingSupport === "client";
   const { data, isLoading, isFetching, error, refetch } = useQuery<ProductPagedResult>({
     queryKey: clientMode ? ALL_PRODUCTS_KEY : ["products", "paged", serverQuery],
-    queryFn: () => ProductService.getPaged(clientMode ? {} : serverQuery),
+    queryFn: ({ signal }) => ProductService.getPaged(clientMode ? {} : serverQuery, { signal }),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
   });

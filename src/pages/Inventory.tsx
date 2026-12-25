@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Box,
   PackageCheck,
@@ -20,21 +20,40 @@ import { AddStockInputDialog } from '@/components/inventory/AddStockInputDialog'
 import { LowStockAlerts } from '@/components/inventory/LowStockAlerts';
 import { RecentInputsList } from '@/components/inventory/RecentInputsList';
 import { ExpiringBatchesList } from '@/components/inventory/ExpiringBatchesList';
+import { ProductPagedResult } from '@/types/product';
 import { toPersianDigits } from '@/lib/persian-date';
+
+const INVENTORY_WATCH_QUERY = { page: 1, pageSize: 50, sortBy: 'stock_asc' } as const;
+const ALL_PRODUCTS_KEY = ['products', 'paged', 'all'] as const;
 
 export default function Inventory() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [preselectedProduct, setPreselectedProduct] = useState<number | undefined>();
 
-  const { data: products = [] } = useQuery({ queryKey: ['products'], queryFn: () => ProductService.getAll() });
+  const clientPaging = ProductService.pagingSupport === 'client';
+  const { data: productsResult } = useQuery<ProductPagedResult>({
+    queryKey: clientPaging ? ALL_PRODUCTS_KEY : ['products', 'paged', 'inventory-watch'],
+    queryFn: () => ProductService.getPaged(clientPaging ? {} : INVENTORY_WATCH_QUERY),
+  });
+
+  useEffect(() => {
+    if (productsResult && !productsResult.serverPaged) {
+      queryClient.setQueryData(ALL_PRODUCTS_KEY, productsResult);
+    }
+  }, [productsResult, queryClient]);
+
+  const products = productsResult?.items ?? [];
   const { data: spaces = [] } = useQuery({ queryKey: ['storage', 'spaces'], queryFn: () => StorageService.getSpaces() });
   const { data: recentInputs = [] } = useQuery({
     queryKey: ['stock-inputs', 'recent'],
     queryFn: () => InventoryInputService.getRecent(50),
   });
 
-  const totalStock = products.reduce((s, p) => s + (p.stockQuantity ?? p.stock?.quantity ?? 0), 0);
+  const totalStock = productsResult?.serverPaged
+    ? productsResult.totalCount
+    : products.reduce((s, p) => s + (p.stockQuantity ?? p.stock?.quantity ?? 0), 0);
   const lowStockCount = products.filter((p) => {
     const qty = p.stockQuantity ?? p.stock?.quantity ?? 0;
     const threshold = p.reorderLevel ?? p.stock?.reorderThreshold ?? 5;
@@ -48,7 +67,7 @@ export default function Inventory() {
 
   const kpis = [
     {
-      title: 'کل موجودی',
+      title: productsResult?.serverPaged ? 'تعداد کالاها (SKU)' : 'کل موجودی',
       value: toPersianDigits(totalStock),
       icon: Box,
       onClick: () => navigate('/products'),

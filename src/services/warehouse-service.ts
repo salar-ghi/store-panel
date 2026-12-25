@@ -6,11 +6,14 @@ import { notifyApiError } from '@/lib/notify-error';
 
 export class WarehouseService {
   static async getAll(): Promise<Warehouse[]> {
-    const res = await this.getPaged({ pageIndex: 1, pageSize: 1000 });
+    const res = await this.getPaged({ pageIndex: 1, pageSize: 200 });
     return res.items;
   }
 
-  static async getPaged(params?: PaginationParams): Promise<PagedResult<Warehouse>> {
+  static async getPaged(
+    params?: PaginationParams,
+    options?: { signal?: AbortSignal },
+  ): Promise<PagedResult<Warehouse>> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 10;
     try {
@@ -20,7 +23,10 @@ export class WarehouseService {
       if (params?.search) cleanParams.search = params.search;
       if (params?.sortBy) cleanParams.sortBy = params.sortBy;
 
-      const response = await apiClient.get<any>('/api/warehouses', { params: cleanParams });
+      const response = await apiClient.get<any>('/api/warehouses', {
+        params: cleanParams,
+        signal: options?.signal,
+      });
       const data = response.data;
 
       if (Array.isArray(data)) {

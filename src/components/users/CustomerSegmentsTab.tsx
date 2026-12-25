@@ -23,12 +23,20 @@ export function CustomerSegmentsTab({ onUserClick }: Props) {
   const [search, setSearch] = useState("");
 
   const {
-    data: users = [],
+    data: usersResult,
     isLoading,
     error: usersError,
     refetch: refetchUsers,
-  } = useQuery({ queryKey: ["users"], queryFn: UserService.getAllUsers });
-  const { data: orders = [] } = useQuery({ queryKey: ["orders"], queryFn: () => OrderService.list() });
+  } = useQuery({
+    queryKey: ["users", "paged", "segments"],
+    queryFn: ({ signal }) => UserService.getPagedUsers({ pageIndex: 1, pageSize: 100 }, { signal }),
+  });
+  const users = useMemo(() => usersResult?.items ?? [], [usersResult]);
+  const { data: ordersResult } = useQuery({
+    queryKey: ["orders", "paged", "segments"],
+    queryFn: ({ signal }) => OrderService.listPaged({ page: 1, pageSize: 100 }, { signal }),
+  });
+  const orders = useMemo(() => ordersResult?.items ?? [], [ordersResult]);
   const { data: baskets = [] } = useQuery({
     queryKey: ["baskets"],
     queryFn: () => BasketService.list(),

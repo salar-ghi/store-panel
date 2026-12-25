@@ -48,7 +48,10 @@ export class UserService {
     return res.items;
   }
 
-  static async getPagedUsers(params?: PaginationParams): Promise<PagedResult<User>> {
+  static async getPagedUsers(
+    params?: PaginationParams,
+    options?: { signal?: AbortSignal },
+  ): Promise<PagedResult<User>> {
     const pageIndex = params?.pageIndex ?? 1;
     const pageSize = params?.pageSize ?? 10;
     try {
@@ -58,7 +61,10 @@ export class UserService {
       if (params?.search) cleanParams.search = params.search;
       if (params?.sortBy) cleanParams.sortBy = params.sortBy;
 
-      const response = await apiClient.get<unknown>('/api/User/users', { params: cleanParams });
+      const response = await apiClient.get<unknown>('/api/User/users', {
+        params: cleanParams,
+        signal: options?.signal,
+      });
       const data = unwrapApiEnvelope<Record<string, unknown> | User[]>(response.data);
 
       if (Array.isArray(data)) {

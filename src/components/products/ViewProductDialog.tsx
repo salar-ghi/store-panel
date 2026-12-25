@@ -1,6 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { AttributeService } from "@/services/attribute-service";
 import { CategoryService } from "@/services/category-service";
+import { BrandService } from "@/services/brand-service";
+import { SupplierService } from "@/services/supplier-service";
+import { StorageService } from "@/services/storage-service";
 import { formatAttributeValue, isValueEmpty, valuesFromList } from "@/lib/attribute-values";
 import {
   Dialog,
@@ -47,14 +50,90 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
     enabled: open && !!baseProduct.id,
   });
 
-  const product: Product = detail ? { ...baseProduct, ...detail } : baseProduct;
+  const product: Product = (() => {
+    if (!detail) return baseProduct;
+    const merged: Product = { ...baseProduct };
+    for (const [key, value] of Object.entries(detail)) {
+      if (value !== null && value !== undefined) {
+        (merged as unknown as Record<string, unknown>)[key] = value;
+      }
+    }
+    return merged;
+  })();
+
+  const needsSupplier = open && !product.supplierName && !!product.supplierId;
+  const needsCategory = open && !product.categoryName && !!product.categoryId;
+  const needsBrand = open && !product.brandName && !!product.brandId;
+  const needsStorageNames =
+    open &&
+    !!product.stock &&
+    ((!!product.stock.spaceId && !product.stock.spaceName) ||
+      (!!product.stock.zoneId && !product.stock.zoneName) ||
+      (!!product.stock.shelfId && !product.stock.shelfCode));
+
+  const { data: suppliers = [] } = useQuery({
+    queryKey: ["suppliers"],
+    queryFn: SupplierService.getAll,
+    enabled: needsSupplier,
+  });
+  const { data: allCategories = [] } = useQuery({
+    queryKey: ["categories"],
+    queryFn: CategoryService.getAllCategories,
+    enabled: needsCategory,
+  });
+  const { data: allBrands = [] } = useQuery({
+    queryKey: ["brands"],
+    queryFn: BrandService.getAll,
+    enabled: needsBrand,
+  });
+  const { data: spaces = [] } = useQuery({
+    queryKey: ["storage", "spaces"],
+    queryFn: () => StorageService.getSpaces(),
+    enabled: needsStorageNames,
+  });
+  const { data: zones = [] } = useQuery({
+    queryKey: ["storage", "zones", product.stock?.spaceId],
+    queryFn: () => StorageService.getZones(product.stock?.spaceId),
+    enabled: needsStorageNames && !!product.stock?.spaceId && !!product.stock?.zoneId && !product.stock?.zoneName,
+  });
+  const { data: shelves = [] } = useQuery({
+    queryKey: ["storage", "shelves", product.stock?.spaceId],
+    queryFn: () => StorageService.getShelves({ spaceId: product.stock?.spaceId }),
+    enabled: needsStorageNames && !!product.stock?.spaceId && !!product.stock?.shelfId && !product.stock?.shelfCode,
+  });
+
+  const resolvedSupplierName =
+    product.supplierName ||
+    suppliers.find((s) => s.id === product.supplierId)?.name ||
+    (product.supplierId ? `تأمین‌کننده #${product.supplierId}` : "—");
+  const resolvedCategoryName =
+    product.categoryName ||
+    allCategories.find((c) => c.id === product.categoryId)?.name ||
+    "—";
+  const resolvedBrandName =
+    product.brandName ||
+    allBrands.find((b) => b.id === product.brandId)?.name ||
+    "—";
+  const resolvedSpaceName =
+    product.stock?.spaceName ||
+    spaces.find((s) => s.id === product.stock?.spaceId)?.name ||
+    "—";
+  const resolvedZoneName =
+    product.stock?.zoneName ||
+    zones.find((z) => z.id === product.stock?.zoneId)?.name ||
+    "—";
+  const resolvedShelfCode =
+    product.stock?.shelfCode ||
+    shelves.find((sh) => sh.id === product.stock?.shelfId)?.code ||
+    "—";
 
   const price = getProductPrice(product);
   const stock = getProductStock(product);
-  const lowStock = stock <= (product.reorderLevel ?? 5);
+  const reorderLimit = product.stock?.reorderThreshold ?? product.reorderLevel ?? 0;
+  const lowStock = stock <= (reorderLimit > 0 ? reorderLimit : 5);
   const cover = product.coverImage || product.images?.[0];
 
-  const statusLabel = product.status === "active" ? "فعال" : "غیرفعال";
+  const statusLabel = product.status === "active" ? "منتشر شده (فعال)" : "غیرفعال";
   const availabilityLabel =
     product.availability === "available"
       ? "موجود"
@@ -155,7 +234,7 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
             <KpiBlock
               icon={<TrendingUp className="w-4 h-4" />}
               label="حد سفارش مجدد"
-              value={(product.reorderLevel ?? 0).toLocaleString()}
+              value={reorderLimit.toLocaleString("fa-IR")}
             />
           </div>
         </div>
@@ -186,17 +265,17 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
                 <InfoTile
                   icon={<Layers className="w-4 h-4" />}
                   label="دسته‌بندی"
-                  value={product.categoryName || "—"}
+                  value={resolvedCategoryName}
                 />
                 <InfoTile
                   icon={<Building2 className="w-4 h-4" />}
                   label="برند"
-                  value={product.brandName || "—"}
+                  value={resolvedBrandName}
                 />
                 <InfoTile
                   icon={<Truck className="w-4 h-4" />}
                   label="تأمین‌کننده"
-                  value={product.supplierName || "—"}
+                  value={resolvedSupplierName}
                 />
               </div>
 
@@ -207,11 +286,37 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
                     محل نگهداری
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
-                    <MiniField label="فضا" value={product.stock.spaceName || "—"} />
-                    <MiniField label="منطقه" value={product.stock.zoneName || "—"} />
-                    <MiniField label="قفسه" value={product.stock.shelfCode || "—"} />
+                    <MiniField label="فضا" value={resolvedSpaceName} />
+                    <MiniField label="منطقه" value={resolvedZoneName} />
+                    <MiniField label="قفسه" value={resolvedShelfCode} />
                     <MiniField label="واحد" value={product.stock.quantityUnit} />
                   </div>
+                </Card>
+              )}
+
+              {product.contentBlocks && product.contentBlocks.length > 0 && (
+                <Card className="p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                    <Package className="w-3.5 h-3.5" />
+                    معرفی کامل محصول
+                  </div>
+                  {product.contentBlocks.map((block, idx) => {
+                    if (block.type === "heading" && block.text) {
+                      return <h4 key={block.id ?? idx} className="font-semibold text-sm">{block.text}</h4>;
+                    }
+                    if (block.type === "paragraph" && block.text) {
+                      return <p key={block.id ?? idx} className="text-sm leading-6 text-muted-foreground whitespace-pre-line">{block.text}</p>;
+                    }
+                    if (block.type === "image" && block.image) {
+                      return (
+                        <figure key={block.id ?? idx} className="space-y-1">
+                          <img src={getImageUrl(block.image)} alt={block.caption || product.name} className="rounded-lg max-h-56 object-contain bg-muted/30" />
+                          {block.caption && <figcaption className="text-xs text-muted-foreground">{block.caption}</figcaption>}
+                        </figure>
+                      );
+                    }
+                    return null;
+                  })}
                 </Card>
               )}
 

@@ -1,12 +1,22 @@
-import { useState } from "react";
-import { CreateProductDialog } from "@/components/products/CreateProductDialog";
-import { SmartProductImportDialog } from "@/components/products/SmartProductImportDialog";
+import { Suspense, lazy, useState } from "react";
 import { ProductList } from "@/components/products/ProductList";
 import { ViewProductDialog } from "@/components/products/ViewProductDialog";
 import { Product } from "@/types/product";
 import { ProvisionedProductImportResult } from "@/types/product-import";
 import { Button } from "@/components/ui/button";
-import { Package, Plus, Wand2 } from "lucide-react";
+import { Loader2, Package, Plus, Wand2 } from "lucide-react";
+
+const CreateProductDialog = lazy(() =>
+  import("@/components/products/CreateProductDialog").then((m) => ({
+    default: m.CreateProductDialog,
+  }))
+);
+
+const SmartProductImportDialog = lazy(() =>
+  import("@/components/products/SmartProductImportDialog").then((m) => ({
+    default: m.SmartProductImportDialog,
+  }))
+);
 
 export default function Products() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -84,19 +94,39 @@ export default function Products() {
         />
       )}
 
-      <SmartProductImportDialog
-        open={isSmartImportOpen}
-        onOpenChange={setIsSmartImportOpen}
-        onImportReady={handleImportReady}
-      />
+      {isSmartImportOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <SmartProductImportDialog
+            open={isSmartImportOpen}
+            onOpenChange={setIsSmartImportOpen}
+            onImportReady={handleImportReady}
+          />
+        </Suspense>
+      )}
 
-      <CreateProductDialog
-        open={isCreateDialogOpen}
-        onOpenChange={setIsCreateDialogOpen}
-        importedDraft={importedDraft}
-        importSessionKey={importSessionKey}
-        onRequestSmartImport={handleRequestSmartImportFromForm}
-      />
+      {isCreateDialogOpen && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+            </div>
+          }
+        >
+          <CreateProductDialog
+            open={isCreateDialogOpen}
+            onOpenChange={setIsCreateDialogOpen}
+            importedDraft={importedDraft}
+            importSessionKey={importSessionKey}
+            onRequestSmartImport={handleRequestSmartImportFromForm}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

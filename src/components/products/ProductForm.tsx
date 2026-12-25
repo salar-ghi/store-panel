@@ -132,59 +132,61 @@ const stockSchema = z.object({
   quantity: z.coerce.number().nonnegative({ message: "تعداد باید عدد غیرمنفی باشد." }),
   reorderThreshold: z.coerce.number().int().nonnegative({ message: "حد سفارش مجدد باید عدد صحیح غیرمنفی باشد." }),
   spaceId: z.coerce.number({ error: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }).int().positive({ message: "لطفا فضای ذخیره‌سازی را انتخاب کنید." }),
-  zoneId: z.coerce.number().int().optional(),
+  zoneId: z.coerce.number().int().nullable().optional(),
   shelfId: z.coerce.number({ error: "لطفا قفسه را انتخاب کنید." }).int().positive({ message: "لطفا قفسه را انتخاب کنید." }),
   quantityUnit: z.enum(['piece', 'box', 'pack', 'carton', 'dozen', 'pair', 'set', 'liter', 'milliliter']),
 });
 
 const priceSchema = z.object({
-  batchNumber: z.string().optional(),
+  id: z.coerce.number().optional(),
+  batchNumber: z.string().nullable().optional(),
   amount: z.coerce.number().nonnegative({ message: "قیمت فروش باید عدد غیرمنفی باشد." }),
   costPrice: z.coerce.number().nonnegative({ message: "قیمت خرید باید عدد غیرمنفی باشد." }),
-  currency: z.string().optional(),
+  currency: z.string().nullable().optional(),
   pricingTier: z.enum(['retail', 'wholesale', 'discount', 'premium']),
-  effectiveDate: z.string().optional(),
+  effectiveDate: z.string().nullable().optional(),
   expiryDate: z.string().nullable().optional(),
   quantity: z.coerce.number().nonnegative({ message: "تعداد وارده باید عدد غیرمنفی باشد." }),
-  soldQuantity: z.coerce.number().nonnegative().optional(),
-  notes: z.string().optional(),
+  soldQuantity: z.coerce.number().nonnegative().nullable().optional(),
+  notes: z.string().nullable().optional(),
 });
 
 const salesUnitSchema = z.object({
   mode: z.enum(['piece', 'weight', 'both']).default('piece'),
-  weightUnit: z.enum(['gram', 'kilogram', 'mithqal', 'ounce', 'pound']).optional(),
-  pricePerWeightUnit: z.coerce.number().nonnegative().optional(),
-  packWeight: z.coerce.number().nonnegative().optional(),
-  packLabel: z.string().optional(),
-}).optional();
+  weightUnit: z.enum(['gram', 'kilogram', 'mithqal', 'ounce', 'pound']).nullable().optional(),
+  pricePerWeightUnit: z.coerce.number().nonnegative().nullable().optional(),
+  packWeight: z.coerce.number().nonnegative().nullable().optional(),
+  packLabel: z.string().nullable().optional(),
+}).nullable().optional();
 
 const formSchema = z.object({
   name: z.string().min(2, { message: "نام محصول باید حداقل ۲ کاراکتر باشد." }),
   description: z
     .string()
     .max(400, { message: "خلاصه کوتاه محصول نباید بیشتر از ۴۰۰ کاراکتر باشد." })
+    .nullable()
     .optional(),
-  categoryId: z.coerce.number({ error: "لطفا دسته‌بندی را انتخاب کنید." }),
-  brandId: z.coerce.number({ error: "لطفا برند را انتخاب کنید." }),
-  supplierId: z.coerce.number({ error: "لطفا تأمین‌کننده را انتخاب کنید." }),
-  images: z.array(z.string()).optional(),
-  tags: z.array(z.string()).optional(),
-  reorderLevel: z.coerce.number().int().nonnegative().optional(),
-  location: z.string().optional(),
-  status: z.enum(['active', 'inactive']).optional(),
-  availability: z.enum(['available', 'unavailable', 'discontinued', 'draft', 'out_of_stock']).optional(),
-  dimensions: dimensionSchema.optional(),
-  stock: stockSchema.optional(),
+  categoryId: z.coerce.number({ error: "لطفا دسته‌بندی را انتخاب کنید." }).int().positive({ message: "لطفا دسته‌بندی را انتخاب کنید." }),
+  brandId: z.coerce.number({ error: "لطفا برند را انتخاب کنید." }).int().positive({ message: "لطفا برند را انتخاب کنید." }),
+  supplierId: z.coerce.number({ error: "لطفا تأمین‌کننده را انتخاب کنید." }).int().positive({ message: "لطفا تأمین‌کننده را انتخاب کنید." }),
+  images: z.array(z.string()).nullable().optional(),
+  tags: z.array(z.string()).nullable().optional(),
+  reorderLevel: z.coerce.number().int().nonnegative().nullable().optional(),
+  location: z.string().nullable().optional(),
+  status: z.enum(['active', 'inactive']).nullable().optional(),
+  availability: z.enum(['available', 'unavailable', 'discontinued', 'draft', 'out_of_stock']).nullable().optional(),
+  dimensions: dimensionSchema.nullable().optional(),
+  stock: stockSchema.nullable().optional(),
   currency: z.string().min(1, { message: "لطفا واحد پول را انتخاب کنید." }).default('IRT'),
   hasExpirationDate: z.boolean().default(false),
-  prices: z.array(priceSchema).optional(),
+  prices: z.array(priceSchema).nullable().optional(),
   attributes: z.array(
     z.object({
       key: z.string().min(1, { message: "نام ویژگی نمی‌تواند خالی باشد." }),
       value: z.string().min(1, { message: "مقدار ویژگی نمی‌تواند خالی باشد." })
     })
-  ).optional(),
-  pricingStrategy: z.enum(['fifo', 'latest', 'average']).optional(),
+  ).nullable().optional(),
+  pricingStrategy: z.enum(['fifo', 'latest', 'average']).nullable().optional(),
   salesUnit: salesUnitSchema,
 });
 
@@ -243,17 +245,20 @@ export function ProductForm({
     initialData?.prices?.some((p) => Boolean(p.expiryDate)) ??
     false;
 
+  const resolvedReorderInitial =
+    initialData?.stock?.reorderThreshold ?? initialData?.reorderLevel ?? 0;
+
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema) as Resolver<FormData>,
     defaultValues: {
       name: initialData?.name || "",
       description: initialData?.description || "",
-      categoryId: initialData?.categoryId,
-      brandId: initialData?.brandId,
-      supplierId: initialData?.supplierId,
+      categoryId: initialData?.categoryId || undefined,
+      brandId: initialData?.brandId || undefined,
+      supplierId: initialData?.supplierId || undefined,
       images: initialData?.images || [],
       tags: initialData?.tags || [],
-      reorderLevel: initialData?.reorderLevel || 0,
+      reorderLevel: resolvedReorderInitial,
       location: initialData?.location || "",
       status: initialData?.status || 'active',
       availability: initialData?.availability || 'draft',
@@ -267,14 +272,14 @@ export function ProductForm({
       },
       stock: initialData?.stock ? {
         quantity: initialData.stock.quantity ?? 0,
-        reorderThreshold: initialData.stock.reorderThreshold ?? 0,
-        spaceId: initialData.stock.spaceId ?? 0,
-        zoneId: initialData.stock.zoneId,
+        reorderThreshold: resolvedReorderInitial,
+        spaceId: initialData.stock.spaceId ?? initialData.stock.warehouseId ?? 0,
+        zoneId: initialData.stock.zoneId ?? undefined,
         shelfId: initialData.stock.shelfId ?? 0,
         quantityUnit: initialData.stock.quantityUnit ?? "piece",
       } : {
         quantity: 0,
-        reorderThreshold: 0,
+        reorderThreshold: resolvedReorderInitial,
         spaceId: 0,
         zoneId: undefined,
         shelfId: 0,
@@ -282,19 +287,33 @@ export function ProductForm({
       },
       currency: initialData?.prices?.[0]?.currency || 'IRT',
       hasExpirationDate: initialHasExpirationDate,
-      prices: initialData?.prices || [{
-        batchNumber: `BATCH-${Date.now()}`,
-        amount: 0,
-        costPrice: 0,
-        currency: "IRT",
-        pricingTier: "retail",
-        effectiveDate: new Date().toISOString().split('T')[0],
-        expiryDate: null,
-        quantity: 0,
-        soldQuantity: 0,
-        notes: ""
-      }],
-      attributes: initialData?.attributes || [],
+      prices: initialData?.prices && initialData.prices.length > 0
+        ? initialData.prices.map((p) => ({
+            id: p.id,
+            batchNumber: p.batchNumber ?? "",
+            amount: Number(p.amount) || 0,
+            costPrice: Number(p.costPrice) || 0,
+            currency: p.currency || "IRT",
+            pricingTier: p.pricingTier || "retail",
+            effectiveDate: p.effectiveDate ?? "",
+            expiryDate: p.expiryDate ?? null,
+            quantity: Number(p.quantity) || 0,
+            soldQuantity: Number(p.soldQuantity) || 0,
+            notes: p.notes ?? "",
+          }))
+        : [{
+            batchNumber: `BATCH-${Date.now()}`,
+            amount: 0,
+            costPrice: 0,
+            currency: "IRT",
+            pricingTier: "retail",
+            effectiveDate: new Date().toISOString().split('T')[0],
+            expiryDate: null,
+            quantity: 0,
+            soldQuantity: 0,
+            notes: ""
+          }],
+      attributes: (initialData?.attributes || []).filter((a) => a?.key?.trim() && a?.value?.trim()),
       pricingStrategy: initialData?.pricingStrategy || 'fifo',
       salesUnit: initialData?.salesUnit || { mode: 'piece', weightUnit: 'kilogram' },
     },
@@ -362,10 +381,10 @@ export function ProductForm({
               v.attributeOptionId != null ||
               (v.attributeOptionIds && v.attributeOptionIds.length > 0)
           ),
-      location: data.location,
-      reorderLevel: data.reorderLevel,
-      status: data.status,
-      availability: data.availability,
+      location: data.location || undefined,
+      reorderLevel: data.stock?.reorderThreshold ?? data.reorderLevel ?? 0,
+      status: data.status || 'active',
+      availability: data.availability || 'available',
       dimensions: data.dimensions ? {
         length: data.dimensions.length,
         width: data.dimensions.width,
@@ -378,12 +397,13 @@ export function ProductForm({
         quantity: data.stock.quantity,
         reorderThreshold: data.stock.reorderThreshold,
         spaceId: data.stock.spaceId,
-        zoneId: data.stock.zoneId,
+        zoneId: data.stock.zoneId ?? undefined,
         shelfId: data.stock.shelfId,
         quantityUnit: data.stock.quantityUnit,
       } : undefined,
       prices: data.prices ? data.prices.map(price => ({
-        batchNumber: price.batchNumber,
+        ...(price.id != null ? { id: price.id } : {}),
+        batchNumber: price.batchNumber ?? undefined,
         amount: price.amount,
         costPrice: price.costPrice,
         currency: data.currency || 'IRT',
@@ -392,16 +412,22 @@ export function ProductForm({
         expiryDate: resolvedHasExpirationDate ? (price.expiryDate || null) : null,
         quantity: price.quantity,
         soldQuantity: price.soldQuantity || 0,
-        notes: price.notes,
+        notes: price.notes ?? undefined,
       })) : undefined,
       variants: variants.length > 0 ? variants : undefined,
       contentBlocks: contentBlocks.length
         ? contentBlocks.map((b, i) => ({ ...b, sortOrder: i }))
         : undefined,
-      pricingStrategy: data.pricingStrategy,
+      pricingStrategy: data.pricingStrategy ?? undefined,
       hasExpirationDate: resolvedHasExpirationDate,
       salesUnit: data.salesUnit
-        ? { ...data.salesUnit, mode: data.salesUnit.mode ?? 'piece' }
+        ? {
+            mode: data.salesUnit.mode ?? 'piece',
+            weightUnit: data.salesUnit.weightUnit ?? undefined,
+            pricePerWeightUnit: data.salesUnit.pricePerWeightUnit ?? undefined,
+            packWeight: data.salesUnit.packWeight ?? undefined,
+            packLabel: data.salesUnit.packLabel ?? undefined,
+          }
         : undefined,
     };
     
@@ -581,9 +607,25 @@ export function ProductForm({
     if (!isFirstStep) setActiveTab(steps[currentStepIndex - 1].key);
   };
 
+  const collectErrorEntries = (obj: unknown, prefix = ""): Array<{ path: string; message: string }> => {
+    if (!obj || typeof obj !== "object") return [];
+    const out: Array<{ path: string; message: string }> = [];
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      if (!v || typeof v !== "object") continue;
+      const rec = v as Record<string, unknown>;
+      const nextPath = prefix ? `${prefix}.${k}` : k;
+      if (typeof rec.message === "string" && rec.message) {
+        out.push({ path: nextPath, message: rec.message });
+      } else {
+        out.push(...collectErrorEntries(rec, nextPath));
+      }
+    }
+    return out;
+  };
+
   // Validate every step before final submit
   const submitForm = form.handleSubmit(handleSubmit, (errors) => {
-    // find first step with an error and jump there
+    const entries = collectErrorEntries(errors);
     const firstBadStep = steps.find((s) =>
       s.fields.some((f) => {
         const path = String(f).split(".");
@@ -592,14 +634,20 @@ export function ProductForm({
         return !!cur;
       })
     );
+    const detailText =
+      entries
+        .slice(0, 4)
+        .map((e) => `${e.message} (${e.path})`)
+        .join(" • ") || "لطفاً موارد قرمز رنگ را اصلاح کنید.";
+
     if (firstBadStep) {
       setActiveTab(firstBadStep.key);
       toast.error(`فیلدهای ضروری در مرحله «${firstBadStep.label}» تکمیل نشده است`, {
-        description: "لطفاً موارد قرمز رنگ را اصلاح کنید.",
+        description: detailText,
       });
     } else {
       toast.error("خطا در اعتبارسنجی اطلاعات محصول", {
-        description: "لطفاً موارد قرمز رنگ را اصلاح کنید.",
+        description: detailText,
       });
     }
   });

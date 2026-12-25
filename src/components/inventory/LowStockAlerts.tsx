@@ -15,10 +15,15 @@ interface LowStockAlertsProps {
 }
 
 export function LowStockAlerts({ onRecharge }: LowStockAlertsProps) {
-  const { data: products = [], isLoading } = useQuery({
-    queryKey: ['products'],
-    queryFn: () => ProductService.getAll(),
+  const clientPaging = ProductService.pagingSupport === 'client';
+  const { data: productsResult, isLoading } = useQuery({
+    queryKey: clientPaging ? ['products', 'paged', 'all'] : ['products', 'paged', 'inventory-watch'],
+    queryFn: () =>
+      ProductService.getPaged(
+        clientPaging ? {} : { page: 1, pageSize: 50, sortBy: 'stock_asc' },
+      ),
   });
+  const products = productsResult?.items ?? [];
 
   const lowStock = products
     .filter((p) => {

@@ -28,10 +28,16 @@ function keyForProducts(products: Product[]): string {
 }
 
 async function ensureInit(productsOverride?: Product[]) {
-  const source: Product[] =
-    productsOverride && productsOverride.length > 0
-      ? productsOverride
-      : [];
+  // When called by read methods without an explicit product list, keep the
+  // already-seeded stock map instead of wiping it to an empty Map.
+  if (!productsOverride) {
+    if (!_stockMap) {
+      _stockMap = new Map();
+      _seededKey = '';
+    }
+    return;
+  }
+  const source: Product[] = productsOverride;
   if (source.length === 0) {
     _stockMap = new Map();
     _seededKey = '';

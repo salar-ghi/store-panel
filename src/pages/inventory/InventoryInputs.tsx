@@ -34,15 +34,20 @@ export default function InventoryInputs() {
   const [productFilter, setProductFilter] = useState<string>('all');
   const [supplierFilter, setSupplierFilter] = useState<string>('all');
 
+  const inputFilter = {
+    productId: productFilter !== 'all' ? Number(productFilter) : undefined,
+    supplierId: supplierFilter !== 'all' ? Number(supplierFilter) : undefined,
+  };
   const { data: inputs = [], isLoading } = useQuery({
-    queryKey: ['stock-inputs', 'all'],
-    queryFn: () => InventoryInputService.getAll(),
+    queryKey: ['stock-inputs', 'list', inputFilter],
+    queryFn: () => InventoryInputService.getAll(inputFilter),
   });
-  const { data: products = [] } = useQuery({
-    queryKey: ['products'],
-    queryFn: () => ProductService.getAll(),
+  const { data: productsResult } = useQuery({
+    queryKey: ['products', 'paged', 'inventory-inputs-filter'],
+    queryFn: ({ signal }) => ProductService.getPaged({ page: 1, pageSize: 50 }, { signal }),
     staleTime: 5 * 60 * 1000,
   });
+  const products = productsResult?.items ?? [];
   const { data: suppliers = [] } = useQuery({
     queryKey: ['suppliers'],
     queryFn: () => SupplierService.getAll(),

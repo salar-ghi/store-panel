@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Order, ReturnReason, ReturnReasonLabels, ReturnItem } from "@/types/order";
 import { PaymentSplit } from "@/types/payment";
 import {
@@ -51,6 +51,7 @@ export function ReturnOrderDialog({
   const [refunds, setRefunds] = useState<PaymentSplit[]>([]);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
 
   const filteredOrders = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -121,31 +122,36 @@ export function ReturnOrderDialog({
         return;
       }
     }
+    if (submitLockRef.current) return;
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
-      await OrderService.createReturn({
+      const payload = {
         orderId: order.id,
         items: returnItems,
         refunds,
         totalRefund: refundSum,
         notes,
-      }).catch(() => undefined); // backend optional
-      await OrderService.syncRefundsToFinance(order.id, order.customer, {
-        orderId: order.id,
-        items: returnItems,
-        refunds,
-        totalRefund: refundSum,
-        notes,
-      }).catch(() => undefined);
+      };
+      await OrderService.createReturn(payload);
+      try {
+        await OrderService.syncRefundsToFinance(order.id, order.customer, payload);
+      } catch (syncErr) {
+        console.error("[returns] finance refund sync failed:", syncErr);
+        toast.warning(
+          `مرجوعی برای سفارش ${order.id} ثبت شد، اما همگام‌سازی خودکار با امور مالی ناموفق بود. لطفاً تراکنش بازگشت وجه را بررسی کنید.`,
+        );
+      }
       toast.success(
-        `مرجوعی برای سفارش ${order.id} با موفقیت ثبت شد. موجودی محصولات و حساب مالی به‌روزرسانی شد.`,
+        `مرجوعی برای سفارش ${order.id} با موفقیت ثبت شد.`,
       );
       onSubmitted?.(order.id, refundSum);
       onOpenChange(false);
-    } catch (e) {
-      console.error(e);
-      toast.error("خطا در ثبت مرجوعی");
+    } catch (e: unknown) {
+      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      toast.error(msg || "خطا در ثبت مرجوعی در سرور");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   };

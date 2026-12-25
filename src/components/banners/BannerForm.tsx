@@ -1,7 +1,7 @@
 
 import { useState } from "react";
 import { z } from "zod";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { BannerService } from "@/services/banner-service";
@@ -64,7 +64,7 @@ export function BannerForm({ onSuccess, initialData }: BannerFormProps) {
   });
 
   const form = useForm<FormValues>({
-    resolver: zodResolver(formSchema),
+    resolver: zodResolver(formSchema) as Resolver<FormValues>,
     defaultValues: initialData
       ? {
           name: initialData.name,
