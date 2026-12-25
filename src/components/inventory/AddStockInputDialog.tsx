@@ -313,6 +313,7 @@ export function AddStockInputDialog({ open, onOpenChange, defaultProductId }: Ad
       qc.invalidateQueries({ queryKey: ['stock-inputs', 'recent'] });
       qc.invalidateQueries({ queryKey: ['stock-inputs', 'expiring'] });
       qc.invalidateQueries({ queryKey: ['products'] });
+      qc.invalidateQueries({ queryKey: ['product-admin-detail'] });
       invalidateFinanceLedgerAndStatements(qc);
       onOpenChange(false);
     },

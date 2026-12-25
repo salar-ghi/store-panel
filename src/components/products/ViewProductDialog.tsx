@@ -45,8 +45,8 @@ interface ViewProductDialogProps {
 
 export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: ViewProductDialogProps) {
   const { data: detail } = useQuery({
-    queryKey: ["product-detail", baseProduct.id],
-    queryFn: () => ProductService.getDetail(baseProduct.id),
+    queryKey: ["product-admin-detail", baseProduct.id],
+    queryFn: () => ProductService.getAdminDetail(baseProduct.id),
     enabled: open && !!baseProduct.id,
   });
 
@@ -368,7 +368,7 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
                 <EmptyHint text="ابعاد و وزن ثبت نشده است." />
               )}
 
-              <CategoryAttributeValues product={product} />
+              <CategoryAttributeValues product={product} hasAdminDetail={Boolean(detail)} />
 
             </TabsContent>
 
@@ -526,22 +526,30 @@ function EmptyHint({ text }: { text: string }) {
 }
 
 /** Typed EAV attribute values resolved from the product's category definitions. */
-function CategoryAttributeValues({ product }: { product: Product }) {
+function CategoryAttributeValues({
+  product,
+  hasAdminDetail,
+}: {
+  product: Product;
+  hasAdminDetail: boolean;
+}) {
   const { data: categories = [] } = useQuery({
     queryKey: ["categories"],
     queryFn: CategoryService.getAllCategories,
+    staleTime: 5 * 60_000,
   });
 
   const { data: attributes = [] } = useQuery({
     queryKey: ["category-attributes", product.categoryId],
     queryFn: () => AttributeService.resolveCategoryAttributes(product.categoryId, categories),
     enabled: !!product.categoryId && categories.length > 0,
+    staleTime: 5 * 60_000,
   });
 
   const { data: values = [] } = useQuery({
     queryKey: ["product-attribute-values", product.id],
     queryFn: () => AttributeService.getProductAttributeValues(product.id),
-    enabled: !!product.id,
+    enabled: !!product.id && !hasAdminDetail && (!product.attributeValues || product.attributeValues.length === 0),
     retry: false,
   });
 

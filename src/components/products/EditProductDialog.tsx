@@ -5,7 +5,6 @@ import { AlertCircle } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { ProductForm } from "./ProductForm";
 import { ProductService, resolveReorderLimit } from "@/services/product-service";
-import { AttributeService } from "@/services/attribute-service";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   Dialog,
@@ -103,26 +102,14 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
   };
 
   const { data: detail, isLoading, isError } = useQuery({
-    queryKey: ["product-detail", baseProduct.id],
-    queryFn: () => ProductService.getDetail(baseProduct.id),
+    queryKey: ["product-admin-detail", baseProduct.id],
+    queryFn: () => ProductService.getAdminDetail(baseProduct.id),
     enabled: open && !!baseProduct.id,
-  });
-
-  const { data: fallbackAttributeValues } = useQuery({
-    queryKey: ["product-attribute-values", baseProduct.id],
-    queryFn: () => AttributeService.getProductAttributeValues(baseProduct.id),
-    enabled:
-      open &&
-      !!detail &&
-      (!detail.attributeValues || detail.attributeValues.length === 0),
-    retry: false,
+    staleTime: 0,
   });
 
   const product: Product = mergeProduct(baseProduct, detail);
-  const resolvedAttributeValues =
-    product.attributeValues && product.attributeValues.length > 0
-      ? product.attributeValues
-      : fallbackAttributeValues ?? [];
+  const resolvedAttributeValues = product.attributeValues ?? [];
 
   const handleSubmit = async (data: CreateProductRequest) => {
     if (isSubmittingRef.current) return;
@@ -142,6 +129,7 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
       };
       await ProductService.update(product.id, updateData);
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.invalidateQueries({ queryKey: ["product-admin-detail", product.id] });
       queryClient.invalidateQueries({ queryKey: ["product-detail", product.id] });
       queryClient.invalidateQueries({ queryKey: ["product-attribute-values", product.id] });
       toast({

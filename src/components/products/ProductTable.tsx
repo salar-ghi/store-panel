@@ -80,6 +80,7 @@ export function ProductTable({
     mutationFn: ProductService.delete,
     onSuccess: (_data, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ["products"] });
+      queryClient.removeQueries({ queryKey: ["product-admin-detail", deletedId] });
       queryClient.removeQueries({ queryKey: ["product-detail", deletedId] });
       toast.success("محصول با موفقیت حذف شد");
       setDeletingProduct(null);

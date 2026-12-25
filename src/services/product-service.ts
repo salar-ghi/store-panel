@@ -505,9 +505,15 @@ export class ProductService {
     return normalizeProduct(unwrapObject(response.data));
   }
 
-  /** Full product detail (prices, stock, variants, attribute values, ...). */
+  /** Storefront product detail (public/cached, excludes admin-only fields). */
   static async getDetail(id: number): Promise<Product> {
     const response = await apiClient.get<unknown>(`/api/Product/products/${id}/detail`);
+    return normalizeProduct(unwrapObject(response.data));
+  }
+
+  /** Full uncached admin product detail (supplier, batches/expiry, stock location, reorderLevel, attributeValues, variants). */
+  static async getAdminDetail(id: number): Promise<Product> {
+    const response = await apiClient.get<unknown>(`/api/Product/products/${id}/admin-detail`);
     return normalizeProduct(unwrapObject(response.data));
   }
 
