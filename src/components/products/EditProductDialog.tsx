@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle } from "lucide-react";
 import { toast } from "@/components/ui/use-toast";
 import { ProductForm } from "./ProductForm";
-import { ProductService } from "@/services/product-service";
+import { ProductService, resolveReorderLimit } from "@/services/product-service";
 import { AttributeService } from "@/services/attribute-service";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -22,25 +22,73 @@ interface EditProductDialogProps {
   product: Product;
 }
 
-/** Merges detail over base product without overwriting valid fields with null/undefined. */
+/** Merges detail over base product without overwriting valid fields with null/empty/zero placeholders. */
 function mergeProduct(base: Product, detail?: Product): Product {
   if (!detail) return base;
   const merged: Product = { ...base };
+  const preservePositiveKeys = new Set(["supplierId", "categoryId", "brandId", "reorderLevel"]);
+  const preserveNonEmptyArrayKeys = new Set([
+    "prices",
+    "images",
+    "tags",
+    "variants",
+    "attributes",
+    "attributeValues",
+    "contentBlocks",
+  ]);
   for (const [key, value] of Object.entries(detail)) {
-    if (value !== null && value !== undefined) {
-      (merged as unknown as Record<string, unknown>)[key] = value;
+    if (value === null || value === undefined) continue;
+    const baseVal = (base as unknown as Record<string, unknown>)[key];
+    if (
+      preservePositiveKeys.has(key) &&
+      typeof value === "number" &&
+      value <= 0 &&
+      typeof baseVal === "number" &&
+      baseVal > 0
+    ) {
+      continue;
     }
+    if (
+      preserveNonEmptyArrayKeys.has(key) &&
+      Array.isArray(value) &&
+      value.length === 0 &&
+      Array.isArray(baseVal) &&
+      baseVal.length > 0
+    ) {
+      continue;
+    }
+    (merged as unknown as Record<string, unknown>)[key] = value;
   }
   if (base.stock || detail.stock) {
-    merged.stock = {
-      ...(base.stock ?? { quantity: 0, reorderThreshold: 0, quantityUnit: "piece" }),
-      ...(detail.stock
-        ? Object.fromEntries(
-            Object.entries(detail.stock).filter(([, v]) => v !== null && v !== undefined),
-          )
-        : {}),
-    };
+    const baseStock = base.stock ?? { quantity: 0, reorderThreshold: 0, quantityUnit: "piece" as const };
+    const detailStock = detail.stock;
+    const nextStock = { ...baseStock };
+    if (detailStock) {
+      for (const [k, v] of Object.entries(detailStock)) {
+        if (v === null || v === undefined || v === "") continue;
+        if (
+          (k === "spaceId" ||
+            k === "zoneId" ||
+            k === "shelfId" ||
+            k === "warehouseId" ||
+            k === "reorderThreshold") &&
+          typeof v === "number" &&
+          v <= 0 &&
+          typeof (baseStock as unknown as Record<string, unknown>)[k] === "number" &&
+          ((baseStock as unknown as Record<string, unknown>)[k] as number) > 0
+        ) {
+          continue;
+        }
+        (nextStock as unknown as Record<string, unknown>)[k] = v;
+      }
+    }
+    nextStock.reorderThreshold = resolveReorderLimit(
+      nextStock.reorderThreshold,
+      merged.reorderLevel,
+    );
+    merged.stock = nextStock;
   }
+  merged.reorderLevel = resolveReorderLimit(merged.stock?.reorderThreshold, merged.reorderLevel);
   return merged;
 }
 
@@ -114,7 +162,11 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
     }
   };
 
-  const resolvedReorder = product.reorderLevel ?? product.stock?.reorderThreshold ?? 0;
+  const resolvedReorder = resolveReorderLimit(
+    product.stock?.reorderThreshold,
+    product.reorderLevel,
+  );
+  const hasSavedExpiry = Boolean(product.prices?.some((p) => Boolean(p.expiryDate)));
 
   // Convert Product to initialData format
   const initialData: Partial<CreateProductRequest> = {
@@ -134,25 +186,26 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
     stock: product.stock
       ? {
           ...product.stock,
-          reorderThreshold: product.stock.reorderThreshold ?? resolvedReorder,
+          reorderThreshold: resolveReorderLimit(product.stock.reorderThreshold, resolvedReorder),
+        }
+      : resolvedReorder > 0
+      ? {
+          quantity: product.stockQuantity ?? 0,
+          reorderThreshold: resolvedReorder,
+          quantityUnit: "piece",
         }
       : undefined,
     prices: product.prices || [],
     attributes: product.attributes || [],
     variants: product.variants || [],
     pricingStrategy: product.pricingStrategy,
-    hasExpirationDate:
-      product.hasExpirationDate ??
-      product.prices?.some((p) => Boolean(p.expiryDate)) ??
-      false,
+    hasExpirationDate: Boolean(product.hasExpirationDate) || hasSavedExpiry,
     salesUnit: product.salesUnit,
     attributeValues: resolvedAttributeValues,
     contentBlocks: product.contentBlocks || [],
   };
 
-  const formKey = detail
-    ? `detail-${product.id}-${resolvedAttributeValues.length}`
-    : `base-${product.id}`;
+  const formKey = detail ? `detail-${product.id}` : `base-${product.id}`;
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -179,6 +232,13 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
             onSubmit={handleSubmit}
             isSubmitting={isSubmitting}
             initialData={initialData}
+            initialNames={{
+              brandName: product.brandName,
+              supplierName: product.supplierName,
+              spaceName: product.stock?.spaceName,
+              zoneName: product.stock?.zoneName,
+              shelfCode: product.stock?.shelfCode,
+            }}
             isEditMode={true}
           />
         )}

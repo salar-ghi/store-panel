@@ -16,16 +16,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { RefreshCw } from "lucide-react";
 import { CategoryService } from "@/services/category-service";
 import { BrandService } from "@/services/brand-service";
 import { SupplierService } from "@/services/supplier-service";
 import { CategoryTreeSelect } from "@/components/categories/CategoryTreeSelect";
 
+const REFERENCE_STALE_TIME_MS = 5 * 60_000;
+
 interface SelectFieldsProps {
   control: Control<any>;
+  initialBrandName?: string;
+  initialSupplierName?: string;
 }
 
-export function SelectFields({ control }: SelectFieldsProps) {
+export function SelectFields({
+  control,
+  initialBrandName,
+  initialSupplierName,
+}: SelectFieldsProps) {
   // Watch the categoryId and brandId fields to filter brands without hiding an active selection
   const selectedCategoryId = useWatch({
     control,
@@ -35,21 +44,45 @@ export function SelectFields({ control }: SelectFieldsProps) {
     control,
     name: "brandId",
   });
+  const selectedSupplierId = useWatch({
+    control,
+    name: "supplierId",
+  });
 
   const { data: categories = [] } = useQuery({
     queryKey: ["categories"],
     queryFn: CategoryService.getAllCategories,
+    staleTime: REFERENCE_STALE_TIME_MS,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
   const { data: allBrands = [] } = useQuery({
     queryKey: ["brands"],
     queryFn: BrandService.getAll,
+    staleTime: REFERENCE_STALE_TIME_MS,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
-  const { data: suppliers = [] } = useQuery({
+  const {
+    data: suppliers = [],
+    isLoading: isLoadingSuppliers,
+    isError: isSuppliersError,
+    isFetching: isFetchingSuppliers,
+    refetch: refetchSuppliers,
+  } = useQuery({
     queryKey: ["suppliers"],
     queryFn: SupplierService.getAll,
+    staleTime: REFERENCE_STALE_TIME_MS,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
+
+  const hasSavedBrandFallback =
+    Number(selectedBrandId) > 0 &&
+    !allBrands.some((b) => Number(b.id) === Number(selectedBrandId));
+
+  const hasSavedSupplierFallback =
+    Number(selectedSupplierId) > 0 &&
+    !suppliers.some((s) => Number(s.id) === Number(selectedSupplierId));
 
   // Filter brands based on selected category
   const filteredBrands = useMemo(() => {
@@ -99,7 +132,7 @@ export function SelectFields({ control }: SelectFieldsProps) {
             <FormLabel>برند</FormLabel>
             <Select
               onValueChange={(value) => field.onChange(Number(value))}
-              value={field.value != null ? field.value.toString() : undefined}
+              value={field.value != null && Number(field.value) > 0 ? field.value.toString() : undefined}
             >
               <FormControl>
                 <SelectTrigger>
@@ -107,6 +140,11 @@ export function SelectFields({ control }: SelectFieldsProps) {
                 </SelectTrigger>
               </FormControl>
               <SelectContent>
+                {hasSavedBrandFallback && (
+                  <SelectItem value={String(selectedBrandId)}>
+                    {initialBrandName || `برند #${selectedBrandId}`}
+                  </SelectItem>
+                )}
                 {filteredBrands.map((brand) => (
                   <SelectItem
                     key={brand.id}
@@ -115,7 +153,7 @@ export function SelectFields({ control }: SelectFieldsProps) {
                     {brand.name}
                   </SelectItem>
                 ))}
-                {filteredBrands.length === 0 && (
+                {!hasSavedBrandFallback && filteredBrands.length === 0 && (
                   <SelectItem value="no-brand" disabled>
                     {selectedCategoryId ? "برندی برای این دسته‌بندی موجود نیست" : "برندی موجود نیست"}
                   </SelectItem>
@@ -132,33 +170,68 @@ export function SelectFields({ control }: SelectFieldsProps) {
         name="supplierId"
         render={({ field }) => (
           <FormItem>
-            <FormLabel>تامین‌کننده</FormLabel>
+            <div className="flex items-center justify-between gap-2">
+              <FormLabel>تامین‌کننده</FormLabel>
+              {isSuppliersError && (
+                <button
+                  type="button"
+                  onClick={() => refetchSuppliers()}
+                  disabled={isFetchingSuppliers}
+                  className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                >
+                  <RefreshCw className={isFetchingSuppliers ? "h-3 w-3 animate-spin" : "h-3 w-3"} />
+                  تلاش مجدد
+                </button>
+              )}
+            </div>
             <Select
               onValueChange={(value) => field.onChange(Number(value))}
-              value={field.value != null ? field.value.toString() : undefined}
+              value={field.value != null && Number(field.value) > 0 ? field.value.toString() : undefined}
             >
               <FormControl>
                 <SelectTrigger>
-                  <SelectValue placeholder="انتخاب تامین‌کننده" />
+                  <SelectValue
+                    placeholder={
+                      isLoadingSuppliers
+                        ? "در حال بارگذاری..."
+                        : isSuppliersError
+                        ? "خطا در دریافت تامین‌کنندگان"
+                        : "انتخاب تامین‌کننده"
+                    }
+                  />
                 </SelectTrigger>
               </FormControl>
               <SelectContent>
-              {suppliers.map((supplier) => (
+                {hasSavedSupplierFallback && (
+                  <SelectItem value={String(selectedSupplierId)}>
+                    {initialSupplierName || `تأمین‌کننده #${selectedSupplierId}`}
+                  </SelectItem>
+                )}
+                {suppliers.map((supplier) => (
                   <SelectItem
                     key={supplier.id}
                     value={supplier.id.toString()}
                   >
-                    {supplier.name}
+                    {supplier.name || `تأمین‌کننده #${supplier.id}`}
                     {supplier.isApproved === false ? ' (در انتظار تایید)' : ''}
                   </SelectItem>
                 ))}
-                {suppliers.length === 0 && (
+                {!hasSavedSupplierFallback && suppliers.length === 0 && (
                   <SelectItem value="no-supplier" disabled>
-                    تامین‌کننده‌ای موجود نیست
+                    {isLoadingSuppliers
+                      ? "در حال بارگذاری تامین‌کنندگان..."
+                      : isSuppliersError
+                      ? "خطا در دریافت فهرست تامین‌کنندگان"
+                      : "تامین‌کننده‌ای موجود نیست"}
                   </SelectItem>
                 )}
               </SelectContent>
             </Select>
+            {isSuppliersError && (
+              <p className="text-[11px] text-destructive">
+                دریافت لیست تامین‌کنندگان از سرور ناموفق بود.
+              </p>
+            )}
             <FormMessage />
           </FormItem>
         )}

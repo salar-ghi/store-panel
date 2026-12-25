@@ -44,6 +44,14 @@ export function PersianDatePicker({
   const [viewYear, setViewYear] = useState(selected?.jy || today.jy);
   const [viewMonth, setViewMonth] = useState(selected?.jm || today.jm);
 
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (nextOpen && selected) {
+      setViewYear(selected.jy);
+      setViewMonth(selected.jm);
+    }
+    setOpen(nextOpen);
+  };
+
   const weeks = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
   const weekDays = getPersianWeekDays();
 
@@ -91,7 +99,7 @@ export function PersianDatePicker({
   };
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <div className="relative w-full">
         <PopoverTrigger asChild>
           <Button

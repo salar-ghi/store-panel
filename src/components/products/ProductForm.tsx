@@ -53,6 +53,7 @@ import {
 } from "@/types/product";
 import { ProductImportMetadata } from "@/types/product-import";
 import { StorageService } from "@/services/storage-service";
+import { formatDateOnly, parseDateOnly, resolveReorderLimit } from "@/services/product-service";
 import { Warehouse, Scale } from "lucide-react";
 import { StorageLocationPicker } from "./StorageLocationPicker";
 import { PriceInput } from "@/components/ui/price-input";
@@ -196,6 +197,13 @@ type FormData = z.infer<typeof formSchema>;
 interface ProductFormProps {
   onSubmit: (data: CreateProductRequest) => void | Promise<unknown>;
   initialData?: Partial<CreateProductRequest>;
+  initialNames?: {
+    brandName?: string;
+    supplierName?: string;
+    spaceName?: string;
+    zoneName?: string;
+    shelfCode?: string;
+  };
   isEditMode?: boolean;
   isSubmitting?: boolean;
   importMetadata?: ProductImportMetadata | null;
@@ -205,6 +213,7 @@ interface ProductFormProps {
 export function ProductForm({
   onSubmit,
   initialData,
+  initialNames,
   isEditMode = false,
   isSubmitting = false,
   importMetadata,
@@ -224,29 +233,51 @@ export function ProductForm({
   const [attributeValues, setAttributeValues] = useState<Record<number, ProductAttributeValue>>(
     valuesFromList(initialData?.attributeValues)
   );
+  const hasEditedAttributesRef = useRef(false);
   const [invalidAttributeIds, setInvalidAttributeIds] = useState<number[]>([]);
   const [contentBlocks, setContentBlocks] = useState<ProductContentBlock[]>(
     initialData?.contentBlocks || []
   );
 
-  const { data: spaces = [] } = useQuery({
+  useEffect(() => {
+    if (
+      !hasEditedAttributesRef.current &&
+      Object.keys(attributeValues).length === 0 &&
+      initialData?.attributeValues &&
+      initialData.attributeValues.length > 0
+    ) {
+      setAttributeValues(valuesFromList(initialData.attributeValues));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialData?.attributeValues]);
+
+  const {
+    data: spaces = [],
+    isError: isSpacesError,
+    refetch: refetchSpaces,
+  } = useQuery({
     queryKey: ['storage', 'spaces'],
     queryFn: () => StorageService.getSpaces(),
+    staleTime: 5 * 60_000,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
   const { data: allCategories = [] } = useQuery({
     queryKey: ["categories"],
     queryFn: CategoryService.getAllCategories,
+    staleTime: 5 * 60_000,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
 
   const initialHasExpirationDate =
-    initialData?.hasExpirationDate ??
-    initialData?.prices?.some((p) => Boolean(p.expiryDate)) ??
-    false;
+    Boolean(initialData?.hasExpirationDate) ||
+    Boolean(initialData?.prices?.some((p) => Boolean(parseDateOnly(p.expiryDate))));
 
-  const resolvedReorderInitial =
-    initialData?.stock?.reorderThreshold ?? initialData?.reorderLevel ?? 0;
+  const resolvedReorderInitial = resolveReorderLimit(
+    initialData?.stock?.reorderThreshold,
+    initialData?.reorderLevel,
+  );
 
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema) as Resolver<FormData>,
@@ -1040,7 +1071,11 @@ export function ProductForm({
                 <CardDescription>دسته، برند و تأمین‌کننده محصول</CardDescription>
               </CardHeader>
               <CardContent>
-                <SelectFields control={form.control} />
+                <SelectFields
+                  control={form.control}
+                  initialBrandName={initialNames?.brandName}
+                  initialSupplierName={initialNames?.supplierName}
+                />
               </CardContent>
             </Card>
 
@@ -1244,7 +1279,8 @@ export function ProductForm({
                             <Input 
                               placeholder="شماره سری" 
                               className="w-40 h-8" 
-                              {...field} 
+                              {...field}
+                              value={field.value ?? ""}
                             />
                           )}
                         />
@@ -1378,8 +1414,8 @@ export function ProductForm({
                               <FormLabel>تاریخ ورود به انبار (اختیاری)</FormLabel>
                               <FormControl>
                                 <PersianDatePicker
-                                  value={field.value ? new Date(field.value) : undefined}
-                                  onChange={(d) => field.onChange(d ? d.toISOString().split("T")[0] : "")}
+                                  value={parseDateOnly(field.value)}
+                                  onChange={(d) => field.onChange(d ? formatDateOnly(d) : "")}
                                   placeholder="انتخاب تاریخ ورود"
                                 />
                               </FormControl>
@@ -1398,12 +1434,8 @@ export function ProductForm({
                               <FormControl>
                                 {hasExpirationDate ? (
                                   <PersianDatePicker
-                                    value={
-                                      field.value && !isNaN(Date.parse(field.value))
-                                        ? new Date(field.value)
-                                        : undefined
-                                    }
-                                    onChange={(d) => field.onChange(d ? d.toISOString().split("T")[0] : null)}
+                                    value={parseDateOnly(field.value)}
+                                    onChange={(d) => field.onChange(d ? formatDateOnly(d) : null)}
                                     placeholder="انتخاب تاریخ خروج"
                                     clearable
                                   />
@@ -1436,7 +1468,7 @@ export function ProductForm({
                           <FormItem>
                             <FormLabel>یادداشت (اختیاری)</FormLabel>
                             <FormControl>
-                              <Input placeholder="توضیحات اضافی درباره این سری..." {...field} />
+                              <Input placeholder="توضیحات اضافی درباره این سری..." {...field} value={field.value ?? ""} />
                             </FormControl>
                             <FormMessage />
                           </FormItem>
@@ -1542,7 +1574,14 @@ export function ProductForm({
                       <FormItem>
                         <FormLabel>حد هشدار سفارش مجدد</FormLabel>
                         <FormControl>
-                          <Input type="number" placeholder="0" min={0} step={1} {...field} />
+                          <Input
+                            type="number"
+                            placeholder="0"
+                            min={0}
+                            step={1}
+                            {...field}
+                            value={field.value ?? 0}
+                          />
                         </FormControl>
                         <FormDescription>
                           وقتی موجودی ({formatPersianNumber(getTotalStock())}) به این عدد برسد هشدار کمبود ارسال می‌شود
@@ -1685,7 +1724,17 @@ export function ProductForm({
             </Card>
 
             {/* Section 2: Storage location (Space → Zone → Shelf) */}
-            <StorageLocationPicker form={form} spaces={spaces} />
+            <StorageLocationPicker
+              form={form}
+              spaces={spaces}
+              spacesError={isSpacesError}
+              onRetrySpaces={() => refetchSpaces()}
+              initialNames={{
+                spaceName: initialNames?.spaceName,
+                zoneName: initialNames?.zoneName,
+                shelfCode: initialNames?.shelfCode,
+              }}
+            />
           </TabsContent>
 
           {/* Tab 4: Dimensions & Weight */}
@@ -1838,6 +1887,7 @@ export function ProductForm({
               values={attributeValues}
               invalidIds={invalidAttributeIds}
               onChange={(v) => {
+                hasEditedAttributesRef.current = true;
                 setAttributeValues(v);
                 setInvalidAttributeIds([]);
               }}

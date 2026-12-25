@@ -35,6 +35,77 @@ function toOptionalNum(val: unknown): number | undefined {
   return Number.isFinite(n) ? n : undefined;
 }
 
+/** Prefers a positive value when the counterpart is missing or 0 (avoids `0 ?? 15 === 0`). */
+export function resolveReorderLimit(
+  reorderThreshold?: number | null,
+  reorderLevel?: number | null,
+): number {
+  const t = typeof reorderThreshold === 'number' && Number.isFinite(reorderThreshold) ? reorderThreshold : undefined;
+  const l = typeof reorderLevel === 'number' && Number.isFinite(reorderLevel) ? reorderLevel : undefined;
+  if (t != null && t > 0) return t;
+  if (l != null && l > 0) return l;
+  return t ?? l ?? 0;
+}
+
+/** Normalizes ISO date/datetime strings to `YYYY-MM-DD`, filtering out C# sentinel dates (<1900). */
+export function normalizeDateOnly(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const year = Number(match[1]);
+    if (year < 1900) return null;
+    return `${match[1]}-${match[2]}-${match[3]}`;
+  }
+  const parsed = Date.parse(trimmed);
+  if (isNaN(parsed)) return null;
+  const d = new Date(parsed);
+  if (d.getFullYear() < 1900) return null;
+  return formatDateOnly(d);
+}
+
+/** Parses `YYYY-MM-DD` or ISO strings as local Date without UTC off-by-one shift. */
+export function parseDateOnly(raw?: string | null): Date | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match) {
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    if (y < 1900) return undefined;
+    return new Date(y, m - 1, d);
+  }
+  const normalized = normalizeDateOnly(trimmed);
+  if (!normalized) return undefined;
+  return parseDateOnly(normalized);
+}
+
+/** Formats a Date as local `YYYY-MM-DD` without UTC off-by-one shift. */
+export function formatDateOnly(date: Date): string {
+  const y = String(date.getFullYear()).padStart(4, '0');
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function unwrapObject(raw: unknown): Product {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (
+      obj.data &&
+      typeof obj.data === 'object' &&
+      !Array.isArray(obj.data) &&
+      ('success' in obj || 'statusCode' in obj || 'message' in obj || 'timestamp' in obj)
+    ) {
+      return obj.data as Product;
+    }
+  }
+  return raw as Product;
+}
+
 function normalizeStatus(raw: Record<string, unknown>): ProductStatus {
   const s = raw.status ?? raw.Status;
   if (typeof s === 'string') {
@@ -83,39 +154,105 @@ export function normalizeProduct(rawInput: Product): Product {
   const nestedCategory = r.category as Record<string, unknown> | undefined;
   const nestedBrand = r.brand as Record<string, unknown> | undefined;
 
-  const rawStock = (r.stock ?? r.Stock) as Record<string, unknown> | null | undefined;
-  const nestedSpace = rawStock?.space as Record<string, unknown> | undefined;
-  const nestedZone = rawStock?.zone as Record<string, unknown> | undefined;
-  const nestedShelf = rawStock?.shelf as Record<string, unknown> | undefined;
+  const rawStock = (r.stock ?? r.Stock ?? r.inventory ?? r.Inventory ?? r.productStock ?? r.ProductStock) as Record<string, unknown> | null | undefined;
+  const nestedSpace = (rawStock?.space ?? rawStock?.Space ?? r.space ?? r.Space) as Record<string, unknown> | undefined;
+  const nestedZone = (rawStock?.zone ?? rawStock?.Zone ?? r.zone ?? r.Zone) as Record<string, unknown> | undefined;
+  const nestedShelf = (rawStock?.shelf ?? rawStock?.Shelf ?? r.shelf ?? r.Shelf) as Record<string, unknown> | undefined;
 
-  const rawReorderLevel = toOptionalNum(r.reorderLevel ?? r.ReorderLevel);
-  const rawThreshold = toOptionalNum(rawStock?.reorderThreshold ?? rawStock?.ReorderThreshold);
-  const resolvedReorder = rawThreshold ?? rawReorderLevel ?? 0;
+  const rawReorderLevel = toOptionalNum(
+    r.reorderLevel ??
+      r.ReorderLevel ??
+      r.reorderPoint ??
+      r.ReorderPoint ??
+      r.reorderLimit ??
+      r.ReorderLimit ??
+      r.minStockLevel ??
+      r.MinStockLevel ??
+      r.lowStockThreshold ??
+      r.LowStockThreshold,
+  );
+  const rawThreshold = toOptionalNum(
+    rawStock?.reorderThreshold ??
+      rawStock?.ReorderThreshold ??
+      rawStock?.reorderLevel ??
+      rawStock?.ReorderLevel ??
+      rawStock?.minQuantity ??
+      rawStock?.MinQuantity ??
+      rawStock?.minStock ??
+      rawStock?.MinStock,
+  );
+  const resolvedReorder = resolveReorderLimit(rawThreshold, rawReorderLevel);
 
-  const rawQtyUnit = String(rawStock?.quantityUnit ?? rawStock?.QuantityUnit ?? 'piece').trim().toLowerCase();
-  const stock = rawStock
+  const fallbackSpaceId = toOptionalNum(
+    rawStock?.spaceId ??
+      rawStock?.SpaceId ??
+      rawStock?.storageSpaceId ??
+      rawStock?.StorageSpaceId ??
+      rawStock?.warehouseId ??
+      rawStock?.WarehouseId ??
+      r.spaceId ??
+      r.SpaceId ??
+      r.storageSpaceId ??
+      r.StorageSpaceId ??
+      r.warehouseId ??
+      r.WarehouseId ??
+      nestedSpace?.id ??
+      nestedSpace?.Id,
+  );
+  const fallbackZoneId = toOptionalNum(
+    rawStock?.zoneId ?? rawStock?.ZoneId ?? r.zoneId ?? r.ZoneId ?? nestedZone?.id ?? nestedZone?.Id,
+  );
+  const fallbackShelfId = toOptionalNum(
+    rawStock?.shelfId ?? rawStock?.ShelfId ?? r.shelfId ?? r.ShelfId ?? nestedShelf?.id ?? nestedShelf?.Id,
+  );
+  const rawQtyUnit = String(
+    rawStock?.quantityUnit ?? rawStock?.QuantityUnit ?? r.quantityUnit ?? r.QuantityUnit ?? 'piece',
+  ).trim().toLowerCase();
+  const hasAnyStockData =
+    Boolean(rawStock) ||
+    fallbackSpaceId != null ||
+    fallbackZoneId != null ||
+    fallbackShelfId != null ||
+    rawReorderLevel != null ||
+    toOptionalNum(r.stockQuantity ?? r.StockQuantity) != null;
+
+  const stock = hasAnyStockData
     ? {
-        quantity: toOptionalNum(rawStock.quantity ?? rawStock.Quantity) ?? toOptionalNum(r.stockQuantity) ?? 0,
+        quantity:
+          toOptionalNum(rawStock?.quantity ?? rawStock?.Quantity) ??
+          toOptionalNum(r.stockQuantity ?? r.StockQuantity) ??
+          0,
         reorderThreshold: resolvedReorder,
-        spaceId: toOptionalNum(rawStock.spaceId ?? rawStock.SpaceId ?? rawStock.warehouseId ?? rawStock.WarehouseId),
+        spaceId: fallbackSpaceId && fallbackSpaceId > 0 ? fallbackSpaceId : undefined,
         spaceName:
-          (rawStock.spaceName as string | undefined) ??
+          (rawStock?.spaceName as string | undefined) ??
+          (rawStock?.SpaceName as string | undefined) ??
           (nestedSpace?.name as string | undefined) ??
-          (rawStock.warehouseName as string | undefined) ??
+          (nestedSpace?.Name as string | undefined) ??
+          (rawStock?.warehouseName as string | undefined) ??
+          (r.spaceName as string | undefined) ??
           undefined,
-        zoneId: toOptionalNum(rawStock.zoneId ?? rawStock.ZoneId),
+        zoneId: fallbackZoneId && fallbackZoneId > 0 ? fallbackZoneId : undefined,
         zoneName:
-          (rawStock.zoneName as string | undefined) ??
+          (rawStock?.zoneName as string | undefined) ??
+          (rawStock?.ZoneName as string | undefined) ??
           (nestedZone?.name as string | undefined) ??
+          (nestedZone?.Name as string | undefined) ??
+          (r.zoneName as string | undefined) ??
           undefined,
-        shelfId: toOptionalNum(rawStock.shelfId ?? rawStock.ShelfId),
+        shelfId: fallbackShelfId && fallbackShelfId > 0 ? fallbackShelfId : undefined,
         shelfCode:
-          (rawStock.shelfCode as string | undefined) ??
+          (rawStock?.shelfCode as string | undefined) ??
+          (rawStock?.ShelfCode as string | undefined) ??
           (nestedShelf?.code as string | undefined) ??
+          (nestedShelf?.Code as string | undefined) ??
+          (r.shelfCode as string | undefined) ??
           undefined,
-        warehouseId: toOptionalNum(rawStock.warehouseId ?? rawStock.WarehouseId),
-        warehouseName: (rawStock.warehouseName as string | undefined) ?? undefined,
-        location: (rawStock.location as string | undefined) ?? undefined,
+        warehouseId: toOptionalNum(
+          rawStock?.warehouseId ?? rawStock?.WarehouseId ?? r.warehouseId ?? r.WarehouseId,
+        ),
+        warehouseName: (rawStock?.warehouseName as string | undefined) ?? undefined,
+        location: (rawStock?.location as string | undefined) ?? (r.location as string | undefined) ?? undefined,
         quantityUnit: VALID_QTY_UNITS.has(rawQtyUnit as QuantityUnit)
           ? (rawQtyUnit as QuantityUnit)
           : 'piece',
@@ -123,14 +260,14 @@ export function normalizeProduct(rawInput: Product): Product {
     : undefined;
 
   const rawDims = (r.dimensions ?? r.Dimensions) as Record<string, unknown> | null | undefined;
-  const rawDimUnit = String(rawDims?.dimensionUnit ?? 'cm').trim().toLowerCase();
-  const rawWeightUnit = String(rawDims?.weightUnit ?? 'gram').trim().toLowerCase();
+  const rawDimUnit = String(rawDims?.dimensionUnit ?? rawDims?.DimensionUnit ?? 'cm').trim().toLowerCase();
+  const rawWeightUnit = String(rawDims?.weightUnit ?? rawDims?.WeightUnit ?? 'gram').trim().toLowerCase();
   const dimensions = rawDims
     ? {
-        length: toOptionalNum(rawDims.length) ?? 0,
-        width: toOptionalNum(rawDims.width) ?? 0,
-        height: toOptionalNum(rawDims.height) ?? 0,
-        weight: toOptionalNum(rawDims.weight) ?? 0,
+        length: toOptionalNum(rawDims.length ?? rawDims.Length) ?? 0,
+        width: toOptionalNum(rawDims.width ?? rawDims.Width) ?? 0,
+        height: toOptionalNum(rawDims.height ?? rawDims.Height) ?? 0,
+        weight: toOptionalNum(rawDims.weight ?? rawDims.Weight) ?? 0,
         dimensionUnit: VALID_DIM_UNITS.has(rawDimUnit as DimensionUnit)
           ? (rawDimUnit as DimensionUnit)
           : 'cm',
@@ -140,37 +277,87 @@ export function normalizeProduct(rawInput: Product): Product {
       }
     : undefined;
 
-  const rawPrices = Array.isArray(r.prices) ? (r.prices as Record<string, unknown>[]) : undefined;
+  const rawPricesCandidate =
+    r.prices ??
+    r.Prices ??
+    r.productPrices ??
+    r.ProductPrices ??
+    r.priceBatches ??
+    r.PriceBatches ??
+    r.batches ??
+    r.Batches;
+  const rawPrices = Array.isArray(rawPricesCandidate)
+    ? (rawPricesCandidate as Record<string, unknown>[])
+    : undefined;
   const prices = rawPrices?.map((p) => {
-    const tier = String(p.pricingTier ?? 'retail').trim().toLowerCase();
+    const tier = String(p.pricingTier ?? p.PricingTier ?? 'retail').trim().toLowerCase();
+    const rawCurrency = p.currency ?? p.Currency;
+    const rawBatch = p.batchNumber ?? p.BatchNumber;
+    const rawNotes = p.notes ?? p.Notes;
     return {
-      id: toOptionalNum(p.id),
-      batchNumber: typeof p.batchNumber === 'string' ? p.batchNumber : '',
-      amount: toOptionalNum(p.amount) ?? 0,
-      costPrice: toOptionalNum(p.costPrice) ?? 0,
-      currency: typeof p.currency === 'string' && p.currency.trim() ? p.currency : 'IRT',
+      id: toOptionalNum(p.id ?? p.Id),
+      batchNumber: typeof rawBatch === 'string' ? rawBatch : '',
+      amount: toOptionalNum(p.amount ?? p.Amount) ?? 0,
+      costPrice: toOptionalNum(p.costPrice ?? p.CostPrice) ?? 0,
+      currency: typeof rawCurrency === 'string' && rawCurrency.trim() ? rawCurrency.trim() : 'IRT',
       pricingTier: VALID_TIERS.has(tier as ProductPrice['pricingTier'])
         ? (tier as ProductPrice['pricingTier'])
         : 'retail',
-      effectiveDate: typeof p.effectiveDate === 'string' ? p.effectiveDate : '',
-      expiryDate: typeof p.expiryDate === 'string' ? p.expiryDate : null,
-      quantity: toOptionalNum(p.quantity) ?? 0,
-      soldQuantity: toOptionalNum(p.soldQuantity) ?? 0,
-      notes: typeof p.notes === 'string' ? p.notes : '',
+      effectiveDate: normalizeDateOnly(p.effectiveDate ?? p.EffectiveDate) ?? '',
+      expiryDate: normalizeDateOnly(
+        p.expiryDate ??
+          p.ExpiryDate ??
+          p.expirationDate ??
+          p.ExpirationDate ??
+          p.exitDate ??
+          p.ExitDate,
+      ),
+      quantity: toOptionalNum(p.quantity ?? p.Quantity) ?? 0,
+      soldQuantity: toOptionalNum(p.soldQuantity ?? p.SoldQuantity) ?? 0,
+      notes: typeof rawNotes === 'string' ? rawNotes : '',
     };
   });
 
   const hasExpRaw = r.hasExpirationDate ?? r.HasExpirationDate;
+  const hasAnyValidExpiry = Boolean(prices?.some((p) => Boolean(p.expiryDate)));
   const hasExpirationDate =
-    typeof hasExpRaw === 'boolean' ? hasExpRaw : undefined;
+    typeof hasExpRaw === 'boolean'
+      ? hasExpRaw || hasAnyValidExpiry
+      : hasAnyValidExpiry
+      ? true
+      : undefined;
 
-  const supplierId = toOptionalNum(r.supplierId ?? r.SupplierId ?? nestedSupplier?.id) ?? rawInput.supplierId;
-  const categoryId = toOptionalNum(r.categoryId ?? r.CategoryId ?? nestedCategory?.id) ?? rawInput.categoryId;
-  const brandId = toOptionalNum(r.brandId ?? r.BrandId ?? nestedBrand?.id) ?? rawInput.brandId;
+  const rawStrategy = String(r.pricingStrategy ?? r.PricingStrategy ?? '').trim().toLowerCase();
+  const pricingStrategy: Product['pricingStrategy'] =
+    rawStrategy === 'fifo' || rawStrategy === 'latest' || rawStrategy === 'average'
+      ? rawStrategy
+      : undefined;
+
+  const rawSalesUnit = (r.salesUnit ?? r.SalesUnit) as Record<string, unknown> | null | undefined;
+  const rawSalesMode = String(rawSalesUnit?.mode ?? rawSalesUnit?.Mode ?? '').trim().toLowerCase();
+  const rawSalesWeightUnit = String(rawSalesUnit?.weightUnit ?? rawSalesUnit?.WeightUnit ?? '').trim().toLowerCase();
+  const salesUnit: Product['salesUnit'] = rawSalesUnit
+    ? {
+        mode: rawSalesMode === 'weight' || rawSalesMode === 'both' ? rawSalesMode : 'piece',
+        weightUnit: VALID_WEIGHT_UNITS.has(rawSalesWeightUnit as WeightUnit)
+          ? (rawSalesWeightUnit as WeightUnit)
+          : undefined,
+        pricePerWeightUnit: toOptionalNum(rawSalesUnit.pricePerWeightUnit ?? rawSalesUnit.PricePerWeightUnit),
+        packWeight: toOptionalNum(rawSalesUnit.packWeight ?? rawSalesUnit.PackWeight),
+        packLabel:
+          typeof (rawSalesUnit.packLabel ?? rawSalesUnit.PackLabel) === 'string'
+            ? String(rawSalesUnit.packLabel ?? rawSalesUnit.PackLabel)
+            : undefined,
+      }
+    : undefined;
+
+  const supplierId = toOptionalNum(r.supplierId ?? r.SupplierId ?? nestedSupplier?.id ?? nestedSupplier?.Id) ?? rawInput.supplierId;
+  const categoryId = toOptionalNum(r.categoryId ?? r.CategoryId ?? nestedCategory?.id ?? nestedCategory?.Id) ?? rawInput.categoryId;
+  const brandId = toOptionalNum(r.brandId ?? r.BrandId ?? nestedBrand?.id ?? nestedBrand?.Id) ?? rawInput.brandId;
 
   return {
     ...rawInput,
-    description: typeof r.description === 'string' ? r.description : '',
+    description: typeof (r.description ?? r.Description) === 'string' ? String(r.description ?? r.Description) : '',
     categoryId,
     brandId,
     supplierId,
@@ -185,12 +372,14 @@ export function normalizeProduct(rawInput: Product): Product {
       (typeof nestedSupplier?.name === 'string' ? nestedSupplier.name : undefined) ||
       (typeof nestedSupplier?.companyName === 'string' ? nestedSupplier.companyName : undefined),
     location: typeof r.location === 'string' ? r.location : '',
-    reorderLevel: rawReorderLevel ?? rawThreshold,
+    reorderLevel: resolvedReorder,
     status: normalizeStatus(r),
     availability: normalizeAvailability(r),
     dimensions,
     stock,
     prices,
+    pricingStrategy: pricingStrategy ?? rawInput.pricingStrategy,
+    salesUnit: salesUnit ?? rawInput.salesUnit,
     hasExpirationDate,
     images: Array.isArray(r.images) ? (r.images as string[]).filter(Boolean) : undefined,
     tags: Array.isArray(r.tags) ? (r.tags as string[]).filter(Boolean) : undefined,
@@ -199,9 +388,13 @@ export function normalizeProduct(rawInput: Product): Product {
           .filter((a) => a && typeof a.key === 'string' && a.key.trim() && typeof a.value === 'string' && a.value.trim())
           .map((a) => ({ key: a.key!.trim(), value: a.value!.trim() }))
       : undefined,
-    variants: Array.isArray(r.variants) ? rawInput.variants : undefined,
-    attributeValues: Array.isArray(r.attributeValues) ? rawInput.attributeValues : undefined,
-    contentBlocks: Array.isArray(r.contentBlocks) ? rawInput.contentBlocks : undefined,
+    variants: Array.isArray(r.variants ?? r.Variants) ? ((r.variants ?? r.Variants) as Product['variants']) : undefined,
+    attributeValues: Array.isArray(r.attributeValues ?? r.AttributeValues)
+      ? ((r.attributeValues ?? r.AttributeValues) as Product['attributeValues'])
+      : undefined,
+    contentBlocks: Array.isArray(r.contentBlocks ?? r.ContentBlocks)
+      ? ((r.contentBlocks ?? r.ContentBlocks) as Product['contentBlocks'])
+      : undefined,
   };
 }
 
@@ -308,14 +501,14 @@ export class ProductService {
   }
 
   static async getById(id: number): Promise<Product> {
-    const response = await apiClient.get<Product>(`/api/Product/products/${id}`);
-    return normalizeProduct(response.data);
+    const response = await apiClient.get<unknown>(`/api/Product/products/${id}`);
+    return normalizeProduct(unwrapObject(response.data));
   }
 
   /** Full product detail (prices, stock, variants, attribute values, ...). */
   static async getDetail(id: number): Promise<Product> {
-    const response = await apiClient.get<Product>(`/api/Product/products/${id}/detail`);
-    return normalizeProduct(response.data);
+    const response = await apiClient.get<unknown>(`/api/Product/products/${id}/detail`);
+    return normalizeProduct(unwrapObject(response.data));
   }
 
   static async create(

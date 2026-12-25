@@ -2,15 +2,53 @@
 import apiClient from '@/lib/api-client';
 import { Supplier, CreateSupplierRequest, UpdateSupplierRequest } from '@/types/supplier';
 
+function extractSupplierArray(payload: unknown): Record<string, unknown>[] {
+  if (Array.isArray(payload)) return payload as Record<string, unknown>[];
+  if (payload && typeof payload === 'object') {
+    const obj = payload as Record<string, unknown>;
+    const nested = obj.items ?? obj.data ?? obj.result ?? obj.value ?? obj.suppliers;
+    if (Array.isArray(nested)) return nested as Record<string, unknown>[];
+    if (nested && typeof nested === 'object') {
+      const inner = nested as Record<string, unknown>;
+      const list = inner.items ?? inner.data ?? inner.result ?? inner.value;
+      if (Array.isArray(list)) return list as Record<string, unknown>[];
+    }
+  }
+  return [];
+}
+
+function normalizeSupplier(raw: Record<string, unknown>): Supplier {
+  const id = Number(raw.id ?? raw.Id ?? 0);
+  const name = String(raw.name ?? raw.Name ?? raw.companyName ?? raw.CompanyName ?? '').trim();
+  const isApprovedRaw = raw.isApproved ?? raw.IsApproved;
+  return {
+    ...(raw as unknown as Supplier),
+    id,
+    name: name || (id > 0 ? `تأمین‌کننده #${id}` : ''),
+    contactInfo: String(raw.contactInfo ?? raw.ContactInfo ?? raw.phone ?? raw.Phone ?? ''),
+    isApproved: typeof isApprovedRaw === 'boolean' ? isApprovedRaw : undefined,
+  };
+}
+
 export class SupplierService {
   static async getAll(): Promise<Supplier[]> {
-    const response = await apiClient.get<Supplier[]>('/api/Supplier/suppliers');
-    return response.data;
+    const response = await apiClient.get<unknown>('/api/Supplier/suppliers');
+    return extractSupplierArray(response.data).map(normalizeSupplier);
   }
 
   static async getById(id: number): Promise<Supplier> {
-    const response = await apiClient.get<Supplier>(`/api/Supplier/suppliers/${id}`);
-    return response.data;
+    const response = await apiClient.get<unknown>(`/api/Supplier/suppliers/${id}`);
+    const payload = response.data as Record<string, unknown>;
+    const unwrapped =
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      payload.data &&
+      typeof payload.data === 'object' &&
+      ('success' in payload || 'statusCode' in payload || 'message' in payload)
+        ? (payload.data as Record<string, unknown>)
+        : payload;
+    return normalizeSupplier(unwrapped);
   }
 
   static async create(data: CreateSupplierRequest): Promise<Supplier> {

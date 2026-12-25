@@ -1,6 +1,6 @@
 import { UseFormReturn } from "react-hook-form";
 import { useQuery } from "@tanstack/react-query";
-import { MapPin, Layers, Boxes } from "lucide-react";
+import { MapPin, Layers, Boxes, RefreshCw } from "lucide-react";
 import {
   FormControl,
   FormField,
@@ -22,26 +22,53 @@ import { Progress } from "@/components/ui/progress";
 import { StorageService } from "@/services/storage-service";
 import { StorageSpace, StorageSpaceTypeLabels } from "@/types/storage";
 
+const STORAGE_STALE_TIME_MS = 5 * 60_000;
+
 interface StorageLocationPickerProps {
   form: UseFormReturn<any>;
   spaces: StorageSpace[];
+  spacesError?: boolean;
+  onRetrySpaces?: () => void;
+  initialNames?: {
+    spaceName?: string;
+    zoneName?: string;
+    shelfCode?: string;
+  };
 }
 
-export function StorageLocationPicker({ form, spaces }: StorageLocationPickerProps) {
+export function StorageLocationPicker({
+  form,
+  spaces,
+  spacesError = false,
+  onRetrySpaces,
+  initialNames,
+}: StorageLocationPickerProps) {
   const spaceId = Number(form.watch("stock.spaceId") ?? 0);
   const zoneId = Number(form.watch("stock.zoneId") ?? 0);
   const shelfId = Number(form.watch("stock.shelfId") ?? 0);
 
-  const { data: zones = [] } = useQuery({
+  const {
+    data: zones = [],
+    isError: isZonesError,
+    refetch: refetchZones,
+  } = useQuery({
     queryKey: ["storage", "zones", spaceId],
     queryFn: () => StorageService.getZones(spaceId || undefined),
     enabled: spaceId > 0,
+    staleTime: STORAGE_STALE_TIME_MS,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
-  const { data: allSpaceShelves = [] } = useQuery({
+  const {
+    data: allSpaceShelves = [],
+    isError: isShelvesError,
+    refetch: refetchShelves,
+  } = useQuery({
     queryKey: ["storage", "shelves", spaceId, "all"],
     queryFn: () => StorageService.getShelves({ spaceId: spaceId || undefined }),
     enabled: spaceId > 0,
+    staleTime: STORAGE_STALE_TIME_MS,
+    refetchOnMount: (query) => query.state.status !== "error",
   });
 
   const shelves = zoneId > 0
@@ -56,8 +83,17 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
       })()
     : allSpaceShelves;
 
+  const hasSavedSpaceFallback = spaceId > 0 && !spaces.some((s) => s.id === spaceId);
+  const hasSavedZoneFallback = zoneId > 0 && !zones.some((z) => z.id === zoneId);
+  const hasSavedShelfFallback = shelfId > 0 && !shelves.some((sh) => sh.id === shelfId);
+
   const selectedSpace = spaces.find((s) => s.id === spaceId);
   const selectedShelf = shelves.find((s) => s.id === shelfId);
+  const selectedSpaceLabel = selectedSpace?.name || initialNames?.spaceName || (spaceId > 0 ? `فضا #${spaceId}` : "");
+  const selectedZoneLabel =
+    zones.find((z) => z.id === zoneId)?.name || initialNames?.zoneName || (zoneId > 0 ? `بخش #${zoneId}` : "");
+  const selectedShelfLabel =
+    selectedShelf?.code || initialNames?.shelfCode || (shelfId > 0 ? `قفسه #${shelfId}` : "");
 
   const shelfUsagePct = selectedShelf
     ? Math.min(100, Math.round((selectedShelf.used / Math.max(1, selectedShelf.capacity)) * 100))
@@ -94,7 +130,7 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     form.setValue("stock.zoneId", undefined);
                     form.setValue("stock.shelfId", 0);
                   }}
-                  value={field.value ? field.value.toString() : undefined}
+                  value={field.value && Number(field.value) > 0 ? field.value.toString() : undefined}
                 >
                   <FormControl>
                     <SelectTrigger>
@@ -102,9 +138,16 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
-                    {spaces.length === 0 && (
+                    {hasSavedSpaceFallback && (
+                      <SelectItem value={String(spaceId)}>
+                        {initialNames?.spaceName || `فضا #${spaceId}`}
+                      </SelectItem>
+                    )}
+                    {!hasSavedSpaceFallback && spaces.length === 0 && (
                       <div className="px-3 py-2 text-xs text-muted-foreground">
-                        ابتدا از بخش انبار، فضا تعریف کنید
+                        {spacesError
+                          ? "خطا در دریافت فضاهای ذخیره‌سازی"
+                          : "ابتدا از بخش انبار، فضا تعریف کنید"}
                       </div>
                     )}
                     {spaces.map((sp) => (
@@ -119,6 +162,16 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     ))}
                   </SelectContent>
                 </Select>
+                {spacesError && onRetrySpaces && (
+                  <button
+                    type="button"
+                    onClick={onRetrySpaces}
+                    className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    تلاش مجدد برای دریافت فضاها
+                  </button>
+                )}
                 <FormMessage />
               </FormItem>
             )}
@@ -150,6 +203,11 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                   </FormControl>
                   <SelectContent>
                     <SelectItem value="_none">— بدون بخش —</SelectItem>
+                    {hasSavedZoneFallback && (
+                      <SelectItem value={String(zoneId)}>
+                        {initialNames?.zoneName || `بخش #${zoneId}`}
+                      </SelectItem>
+                    )}
                     {zones.map((z) => (
                       <SelectItem key={z.id} value={z.id.toString()}>
                         {z.name} {z.code && <span className="text-muted-foreground">({z.code})</span>}
@@ -157,6 +215,16 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     ))}
                   </SelectContent>
                 </Select>
+                {isZonesError && (
+                  <button
+                    type="button"
+                    onClick={() => refetchZones()}
+                    className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    تلاش مجدد برای دریافت بخش‌ها
+                  </button>
+                )}
                 <FormDescription>برای فضاهای بزرگ مثل انبار آنلاین</FormDescription>
                 <FormMessage />
               </FormItem>
@@ -175,7 +243,7 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                 </FormLabel>
                 <Select
                   onValueChange={(v) => field.onChange(Number(v))}
-                  value={field.value ? field.value.toString() : undefined}
+                  value={field.value && Number(field.value) > 0 ? field.value.toString() : undefined}
                   disabled={!spaceId}
                 >
                   <FormControl>
@@ -184,9 +252,16 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     </SelectTrigger>
                   </FormControl>
                   <SelectContent>
-                    {shelves.length === 0 && (
+                    {hasSavedShelfFallback && (
+                      <SelectItem value={String(shelfId)}>
+                        {initialNames?.shelfCode || `قفسه #${shelfId}`}
+                      </SelectItem>
+                    )}
+                    {!hasSavedShelfFallback && shelves.length === 0 && (
                       <div className="px-3 py-2 text-xs text-muted-foreground">
-                        قفسه‌ای در این فضا تعریف نشده
+                        {isShelvesError
+                          ? "خطا در دریافت قفسه‌ها"
+                          : "قفسه‌ای در این فضا تعریف نشده"}
                       </div>
                     )}
                     {shelves.map((sh) => {
@@ -209,6 +284,16 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
                     })}
                   </SelectContent>
                 </Select>
+                {isShelvesError && (
+                  <button
+                    type="button"
+                    onClick={() => refetchShelves()}
+                    className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    تلاش مجدد برای دریافت قفسه‌ها
+                  </button>
+                )}
                 <FormMessage />
               </FormItem>
             )}
@@ -216,40 +301,40 @@ export function StorageLocationPicker({ form, spaces }: StorageLocationPickerPro
         </div>
 
         {/* Live preview of selected shelf */}
-        {!selectedSpace || !selectedShelf ? (
-          (spaceId <= 0 || shelfId <= 0) && (
-            <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              برای ذخیره محصول، انتخاب فضای ذخیره‌سازی و قفسه الزامی است.
-            </div>
-          )
+        {spaceId <= 0 || shelfId <= 0 ? (
+          <div className="rounded-lg border border-dashed border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+            برای ذخیره محصول، انتخاب فضای ذخیره‌سازی و قفسه الزامی است.
+          </div>
         ) : (
           <div className="rounded-lg border bg-muted/30 p-4 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 text-sm">
                 <Badge variant="secondary" className="gap-1">
                   <MapPin className="h-3 w-3" />
-                  {selectedSpace.name}
+                  {selectedSpaceLabel}
                 </Badge>
                 {zoneId > 0 && (
                   <>
                     <span className="text-muted-foreground">/</span>
                     <Badge variant="outline" className="gap-1">
                       <Layers className="h-3 w-3" />
-                      {zones.find((z) => z.id === zoneId)?.name}
+                      {selectedZoneLabel}
                     </Badge>
                   </>
                 )}
                 <span className="text-muted-foreground">/</span>
                 <Badge className="gap-1">
                   <Boxes className="h-3 w-3" />
-                  {selectedShelf.code}
+                  {selectedShelfLabel}
                 </Badge>
               </div>
-              <span className="text-xs text-muted-foreground">
-                ظرفیت قفسه: {selectedShelf.used} از {selectedShelf.capacity}
-              </span>
+              {selectedShelf && (
+                <span className="text-xs text-muted-foreground">
+                  ظرفیت قفسه: {selectedShelf.used} از {selectedShelf.capacity}
+                </span>
+              )}
             </div>
-            <Progress value={shelfUsagePct} className="h-2" />
+            {selectedShelf && <Progress value={shelfUsagePct} className="h-2" />}
           </div>
         )}
       </CardContent>
