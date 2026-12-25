@@ -8,7 +8,8 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { Layout } from "@/components/layout";
 import { Loader2 } from "lucide-react";
 import { useAuthStore } from "@/store/auth-store";
-import { isTokenValid, msUntilExpiry } from "@/lib/token";
+import { getToken, isTokenValid, msUntilExpiry, parseJwtRoles } from "@/lib/token";
+import { hasAdminPanelRole } from "@/lib/admin-roles";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 
@@ -78,21 +79,33 @@ const queryClient = new QueryClient({
   },
 });
 
-// Protected route — validates token on every navigation and on a timer
+// Protected route — validates token and admin role on every navigation and on a timer
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, checkAuth, logout } = useAuthStore();
+  const { isAuthenticated, user, checkAuth, logout } = useAuthStore();
   const location = useLocation();
 
   // Re-check on every route change
   const valid = isTokenValid();
+  const currentToken = getToken() || '';
+  const jwtRoles = parseJwtRoles(currentToken);
+  const roleAllowed =
+    valid &&
+    hasAdminPanelRole(
+      jwtRoles.length > 0 ? jwtRoles : user?.roles,
+      jwtRoles.length > 0 ? undefined : user?.role,
+    );
 
   useEffect(() => {
+    if (valid && !roleAllowed) {
+      logout({ silent: true });
+      return;
+    }
     checkAuth();
-  }, [location.pathname, checkAuth]);
+  }, [location.pathname, valid, roleAllowed, checkAuth, logout]);
 
   // Schedule auto-logout exactly when token expires
   useEffect(() => {
-    if (!valid) return;
+    if (!valid || !roleAllowed) return;
     const ms = msUntilExpiry();
     if (ms <= 0) return;
     const timer = window.setTimeout(() => {
@@ -109,13 +122,16 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
       window.clearTimeout(timer);
       window.clearInterval(interval);
     };
-  }, [valid, logout]);
+  }, [valid, roleAllowed, logout]);
 
   if (!valid && !isAuthenticated) {
     return <Navigate to="/login" replace state={{ from: location }} />;
   }
   if (!valid) {
     return <Navigate to="/login?expired=1" replace />;
+  }
+  if (!roleAllowed) {
+    return <Navigate to="/login?unauthorized=1" replace />;
   }
 
   return <>{children}</>;

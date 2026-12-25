@@ -27,10 +27,10 @@ const apiClient = axios.create({
   },
 });
 
-export function forceLogout() {
+export function forceLogout(unauthorized = false) {
   clearToken();
   if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
-    window.location.href = '/login?expired=1';
+    window.location.href = unauthorized ? '/login?unauthorized=1' : '/login?expired=1';
   }
 }
 
@@ -69,13 +69,13 @@ interface RefreshEnvelope {
  *  1) HttpOnly cookie-based refresh (`withCredentials: true`)
  *  2) Explicit `{ refreshToken }` body + `ApiResponse<T>` (`data.token` / `data.refreshToken`) used by RetailEcommerce
  */
-export async function refreshAuthToken(): Promise<string | null> {
+async function attemptRefresh(): Promise<{ token: string | null; forbidden: boolean }> {
   try {
     const storedRefreshToken = getRefreshToken();
     const body = storedRefreshToken ? { refreshToken: storedRefreshToken } : {};
 
     const response = await axios.post<RefreshEnvelope>(
-      `${API_URL || ''}/api/Auth/refresh`,
+      `${API_URL || ''}/api/Auth/admin/refresh`,
       body,
       { withCredentials: true },
     );
@@ -89,12 +89,25 @@ export async function refreshAuthToken(): Promise<string | null> {
       if (nextRefresh) {
         setRefreshToken(nextRefresh);
       }
-      return newToken;
+      return { token: newToken, forbidden: false };
     }
-    return null;
-  } catch {
-    return null;
+    return { token: null, forbidden: false };
+  } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status;
+    if (status === 403) {
+      clearToken();
+      return { token: null, forbidden: true };
+    }
+    return { token: null, forbidden: false };
   }
+}
+
+export async function refreshAuthToken(): Promise<string | null> {
+  const result = await attemptRefresh();
+  if (result.forbidden) {
+    forceLogout(true);
+  }
+  return result.token;
 }
 
 // Request interceptor — attach valid access token if present and let FormData set its own multipart boundary
@@ -147,14 +160,17 @@ apiClient.interceptors.response.use(
       isRefreshing = true;
 
       try {
-        const refreshedToken = await refreshAuthToken();
+        const { token: refreshedToken, forbidden } = await attemptRefresh();
         if (refreshedToken) {
           processQueue(null, refreshedToken);
           originalRequest.headers['Authorization'] = `Bearer ${refreshedToken}`;
           return apiClient(originalRequest);
         } else {
-          processQueue(new Error('Session refresh failed'), null);
-          forceLogout();
+          processQueue(
+            new Error(forbidden ? 'Session refresh forbidden' : 'Session refresh failed'),
+            null,
+          );
+          forceLogout(forbidden);
           return Promise.reject(error);
         }
       } catch (refreshErr) {

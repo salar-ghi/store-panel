@@ -5,6 +5,10 @@ import apiClient from '@/lib/api-client';
 import { toast } from 'sonner';
 import { persianNotification } from '@/lib/notification-message';
 import {
+  ADMIN_ACCESS_DENIED_MESSAGE,
+  hasAdminPanelRole,
+} from '@/lib/admin-roles';
+import {
   setToken,
   setRefreshToken,
   clearToken,
@@ -63,24 +67,40 @@ export const useAuthStore = create<AuthState>()(
           return false;
         }
         const currentToken = getToken();
+        const jwtRoles = currentToken ? parseJwtRoles(currentToken) : [];
+        const currentUser = get().user;
+        const effectiveRoles = jwtRoles.length > 0 ? jwtRoles : currentUser?.roles;
+        const effectiveSingleRole = jwtRoles.length > 0 ? undefined : currentUser?.role;
+
+        if (!hasAdminPanelRole(effectiveRoles, effectiveSingleRole)) {
+          clearToken();
+          set({
+            user: null,
+            token: null,
+            isAuthenticated: false,
+            error: ADMIN_ACCESS_DENIED_MESSAGE,
+          });
+          return false;
+        }
+
         if (currentToken && currentToken !== get().token) {
-          const jwtRoles = parseJwtRoles(currentToken);
           const jwtPermissions = parseJwtPermissions(currentToken);
           const jwtIdentity = parseJwtIdentity(currentToken);
-          const prevUser = get().user;
           set({
             token: currentToken,
             isAuthenticated: true,
-            user: prevUser
+            user: currentUser
               ? {
-                  ...prevUser,
-                  id: prevUser.id || jwtIdentity.id || '',
-                  roles: jwtRoles.length > 0 ? jwtRoles : prevUser.roles,
-                  permissions: jwtPermissions.length > 0 ? jwtPermissions : prevUser.permissions,
+                  ...currentUser,
+                  id: currentUser.id || jwtIdentity.id || '',
+                  roles: jwtRoles.length > 0 ? jwtRoles : currentUser.roles,
+                  permissions: jwtPermissions.length > 0 ? jwtPermissions : currentUser.permissions,
                   isAdmin:
-                    typeof prevUser.isAdmin === 'boolean' ? prevUser.isAdmin : jwtIdentity.isAdmin,
+                    typeof currentUser.isAdmin === 'boolean'
+                      ? currentUser.isAdmin
+                      : jwtIdentity.isAdmin,
                 }
-              : prevUser,
+              : currentUser,
           });
         }
         return true;
@@ -113,7 +133,7 @@ export const useAuthStore = create<AuthState>()(
           }
 
           set({ isLoading: true, error: null });
-          const response = await apiClient.post<AuthResponse>('/api/Auth/login', credentials);
+          const response = await apiClient.post<AuthResponse>('/api/Auth/admin/login', credentials);
           const payload = unwrapAuthPayload(response.data);
           const resolvedToken = (payload.token || payload.accessToken || '').trim();
 
@@ -126,13 +146,27 @@ export const useAuthStore = create<AuthState>()(
           const jwtIdentity = parseJwtIdentity(resolvedToken);
           const rawUser = payload.user;
           const roles =
-            rawUser?.roles && rawUser.roles.length > 0
-              ? rawUser.roles
-              : jwtRoles.length > 0
+            jwtRoles.length > 0
               ? jwtRoles
+              : rawUser?.roles && rawUser.roles.length > 0
+              ? rawUser.roles
               : rawUser?.role
               ? [rawUser.role]
               : [];
+
+          if (!hasAdminPanelRole(roles, jwtRoles.length > 0 ? undefined : rawUser?.role)) {
+            clearToken();
+            set({
+              user: null,
+              token: null,
+              isAuthenticated: false,
+              isLoading: false,
+              error: ADMIN_ACCESS_DENIED_MESSAGE,
+            });
+            toast.error(ADMIN_ACCESS_DENIED_MESSAGE, { id: 'auth-role-denied' });
+            return;
+          }
+
           const permissions =
             rawUser?.permissions && rawUser.permissions.length > 0
               ? rawUser.permissions
@@ -148,7 +182,7 @@ export const useAuthStore = create<AuthState>()(
                 isAdmin: typeof rawUser.isAdmin === 'boolean' ? rawUser.isAdmin : jwtIdentity.isAdmin,
                 roles,
                 permissions,
-                role: rawUser.role || roles[0] || '',
+                role: roles[0] || rawUser.role || '',
               }
             : {
                 id: jwtIdentity.id || '',
@@ -176,11 +210,24 @@ export const useAuthStore = create<AuthState>()(
 
           toast.success(persianNotification('Logged in successfully'), { id: 'auth-login-ok' });
         } catch (error: unknown) {
-          const errObj = error as { response?: { data?: { message?: string } }; message?: string };
-          const rawMsg = errObj.response?.data?.message || errObj.message || '';
-          const message = persianNotification(rawMsg, 'نام کاربری یا رمز عبور اشتباه است');
-          set({ error: message, isLoading: false, isAuthenticated: false, token: null });
-          toast.error(message, { id: 'auth-login-err' });
+          const errObj = error as {
+            response?: { status?: number; data?: { message?: string } };
+            message?: string;
+          };
+          const status = errObj.response?.status;
+          const serverMsg = errObj.response?.data?.message || '';
+          const message =
+            status === 403
+              ? /[\u0600-\u06ff]/.test(serverMsg)
+                ? persianNotification(serverMsg, ADMIN_ACCESS_DENIED_MESSAGE)
+                : ADMIN_ACCESS_DENIED_MESSAGE
+              : persianNotification(
+                  serverMsg || errObj.message || '',
+                  'نام کاربری یا رمز عبور اشتباه است',
+                );
+          clearToken();
+          set({ error: message, isLoading: false, isAuthenticated: false, token: null, user: null });
+          toast.error(message, { id: status === 403 ? 'auth-role-denied' : 'auth-login-err' });
         }
       },
 

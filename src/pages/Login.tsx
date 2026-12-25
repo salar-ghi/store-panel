@@ -7,7 +7,9 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Eye, EyeOff, ScanEye } from "lucide-react";
+import { Eye, EyeOff, ShieldAlert } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { ADMIN_ACCESS_DENIED_MESSAGE } from "@/lib/admin-roles";
 import {
   Form,
   FormControl,
@@ -36,9 +38,16 @@ export default function Login() {
   const [searchParams] = useSearchParams();
   const { login, isLoading, error, isAuthenticated, user } = useAuthStore();
 
+  const isUnauthorized = searchParams.get('unauthorized') === '1';
+
   useEffect(() => {
     if (searchParams.get('expired') === '1') {
-      toast.error('نشست شما منقضی شده است، لطفاً دوباره وارد شوید');
+      toast.error('نشست شما منقضی شده است، لطفاً دوباره وارد شوید', {
+        id: 'auth-session-expired',
+      });
+    }
+    if (searchParams.get('unauthorized') === '1') {
+      toast.error(ADMIN_ACCESS_DENIED_MESSAGE, { id: 'auth-role-denied' });
     }
   }, [searchParams]);
 
@@ -72,10 +81,21 @@ export default function Login() {
         <CardHeader className="space-y-1">
           <CardTitle className="text-2xl font-bold">ورود به سیستم</CardTitle>
           <CardDescription>
-            برای دسترسی به حساب کاربری خود اطلاعات خود را وارد کنید
+            ورود ویژه مدیران و حسابداران سیستم
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {isUnauthorized && (
+            <Alert
+              variant="destructive"
+              className="mb-4 flex items-start gap-2.5 bg-destructive/5 [&>svg]:static [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>svg+div]:translate-y-0 [&>svg~*]:pl-0"
+            >
+              <ShieldAlert className="h-4 w-4" />
+              <AlertDescription className="text-xs leading-6">
+                {ADMIN_ACCESS_DENIED_MESSAGE}
+              </AlertDescription>
+            </Alert>
+          )}
           <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
               <FormField
@@ -126,7 +146,9 @@ export default function Login() {
                   </FormItem>
                 )}
               />
-              {error && <p className="text-sm font-medium text-destructive">{error}</p>}
+              {error && (!isUnauthorized || error !== ADMIN_ACCESS_DENIED_MESSAGE) && (
+                <p className="text-sm font-medium text-destructive">{error}</p>
+              )}
               <Button type="submit" className="w-full" disabled={isLoading}>
                 {isLoading ? "در حال ورود..." : "ورود"}
               </Button>
