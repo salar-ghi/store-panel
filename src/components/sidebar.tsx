@@ -40,6 +40,10 @@ import {
 } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Badge } from "@/components/ui/badge";
+import { formatPersianNumber } from "@/lib/format";
+import { ReviewService, reviewKeys } from "@/services/review-service";
 
 interface SidebarProps {
   className?: string;
@@ -52,6 +56,7 @@ interface SidebarItemProps {
   isActive?: boolean;
   hasSubItems?: boolean;
   isExpanded?: boolean;
+  badgeCount?: number;
   onClick?: () => void;
 }
 
@@ -61,6 +66,7 @@ const sidebarItems = [
   { title: "دسته‌بندی‌ها", path: "/categories", icon: FolderTree },
   { title: "برندها", path: "/brands", icon: Tag },
   { title: "محصولات", path: "/products", icon: Package },
+  { title: "دیدگاه‌ها و امتیازات", path: "/reviews", icon: MessageSquare, badgeKey: "reviews" as const },
   { title: "تامین‌کنندگان", path: "/suppliers", icon: Truck },
   { 
     title: "انبارداری", 
@@ -126,6 +132,7 @@ function SidebarItem({
   isActive,
   hasSubItems,
   isExpanded,
+  badgeCount,
   onClick
 }: SidebarItemProps) {
   const { collapsed } = useSidebarStore();
@@ -134,17 +141,28 @@ function SidebarItem({
     <button
       onClick={onClick}
       className={cn(
-        "flex w-full items-center gap-2 rounded-md px-3 py-2 transition-colors",
+        "relative flex w-full items-center gap-2 rounded-md px-3 py-2 transition-colors",
         isActive 
           ? "bg-sidebar-accent text-sidebar-accent-foreground" 
           : "text-sidebar-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground",
         collapsed ? "justify-center" : "flex-row justify-between" 
       )}
     >
-      <div className="flex items-center gap-2">
-        <Icon className={cn("h-5 w-5", collapsed && "h-6 w-6")} />
-        {!collapsed && <span>{title}</span>}
+      <div className="flex items-center gap-2 min-w-0">
+        <Icon className={cn("h-5 w-5 shrink-0", collapsed && "h-6 w-6")} />
+        {!collapsed && <span className="truncate">{title}</span>}
       </div>
+      {!collapsed && badgeCount !== undefined && badgeCount > 0 && (
+        <Badge
+          variant="secondary"
+          className="mr-auto h-5 min-w-5 px-1.5 text-[10px] bg-warning/15 text-warning border border-warning/30 tabular-nums"
+        >
+          {formatPersianNumber(badgeCount)}
+        </Badge>
+      )}
+      {collapsed && badgeCount !== undefined && badgeCount > 0 && (
+        <span className="absolute top-1.5 left-1.5 h-2 w-2 rounded-full bg-warning" />
+      )}
       {!collapsed && hasSubItems && (
         <div className="mr-auto">
           {isExpanded ? <ChevronLeft className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
@@ -158,6 +176,13 @@ export function Sidebar({ className }: SidebarProps) {
   const { collapsed } = useSidebarStore();
   const location = useLocation();
   const [expandedItems, setExpandedItems] = useState<string[]>(["سفارشات", "انبارداری", "اعلان‌ها و پیام‌ها", "مدیریت مالی"]);
+
+  const { data: pendingReviewsCount = 0 } = useQuery({
+    queryKey: reviewKeys.pendingCount,
+    queryFn: ReviewService.getPendingCount,
+    staleTime: 60_000,
+    retry: false,
+  });
 
   const toggleExpanded = (title: string) => {
     setExpandedItems(prev => 
@@ -206,6 +231,11 @@ export function Sidebar({ className }: SidebarProps) {
                     title={item.title}
                     icon={item.icon}
                     path={item.path}
+                    badgeCount={
+                      "badgeKey" in item && item.badgeKey === "reviews"
+                        ? pendingReviewsCount
+                        : undefined
+                    }
                     isActive={location.pathname === item.path}
                   />
                 </Link>

@@ -15,6 +15,7 @@ import { useLocation } from "react-router-dom";
 // Lazy-loaded pages for code splitting & bundle size optimization
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Products = lazy(() => import("@/pages/Products"));
+const Reviews = lazy(() => import("@/pages/Reviews"));
 const Orders = lazy(() => import("@/pages/Orders"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
 const BehaviorAnalytics = lazy(() => import("@/pages/BehaviorAnalytics"));
@@ -161,6 +162,14 @@ const App = () => {
                   <ProtectedRoute>
                     <Layout>
                       <Products />
+                    </Layout>
+                  </ProtectedRoute>
+                } />
+
+                <Route path="/reviews" element={
+                  <ProtectedRoute>
+                    <Layout>
+                      <Reviews />
                     </Layout>
                   </ProtectedRoute>
                 } />
