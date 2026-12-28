@@ -37,6 +37,8 @@ import { OrderService } from "@/services/order-service";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { financeKeys } from "@/hooks/use-finance";
 import { CashRegister } from "@/types/finance";
+import { toEnglishDigits } from "@/lib/format";
+import { formatOrderPersianDate } from "@/lib/persian-date";
 
 const OrderFormDialog = lazy(() =>
   import("@/components/orders/OrderFormDialog").then((m) => ({
@@ -148,13 +150,17 @@ export default function Orders() {
   const clientFilteredOrders = useMemo(() => {
     if (serverPaged) return rawOrders;
     const q = debouncedSearch.trim().toLowerCase();
+    const normalizedQ = toEnglishDigits(q);
     return rawOrders.filter((order) => {
       if (channelFilter !== "all" && orderChannel(order) !== channelFilter) return false;
       if (statusFilter !== "all" && order.status !== statusFilter) return false;
       if (!q) return true;
+      const persianDate = formatOrderPersianDate(order.orderDate ?? order.date);
       return (
         (order.id ?? "").toLowerCase().includes(q) ||
         (order.customer ?? "").toLowerCase().includes(q) ||
+        toEnglishDigits(persianDate).includes(normalizedQ) ||
+        (order.orderDate ?? order.date ?? "").toLowerCase().includes(q) ||
         (order.items ?? []).some((item) => (item.productName ?? "").toLowerCase().includes(q))
       );
     });
@@ -503,7 +509,9 @@ export default function Orders() {
                     </TableCell>
                     <TableCell>{formatPrice(order.total)}</TableCell>
                     <TableCell>{getStatusBadge(order.status)}</TableCell>
-                    <TableCell>{order.date}</TableCell>
+                    <TableCell className="whitespace-nowrap tabular-nums">
+                      {formatOrderPersianDate(order.orderDate ?? order.date)}
+                    </TableCell>
                     <TableCell>
                       <div className="flex gap-2 justify-end">
                         <Button
@@ -627,7 +635,11 @@ export default function Orders() {
                   <p className="text-sm font-medium text-muted-foreground">
                     تاریخ
                   </p>
-                  <p className="text-sm">{viewedOrder.date}</p>
+                  <p className="text-sm tabular-nums">
+                    {formatOrderPersianDate(viewedOrder.orderDate ?? viewedOrder.date, {
+                      includeTime: true,
+                    })}
+                  </p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">

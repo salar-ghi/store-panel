@@ -54,6 +54,7 @@ import { StorageService } from "@/services/storage-service";
 import { InventoryEngine, StockLocation } from "@/services/inventory-engine";
 import { StorageSpaceTypeLabels } from "@/types/storage";
 import { formatPrice } from "@/lib/format";
+import { formatOrderPersianDate } from "@/lib/persian-date";
 import { PaymentMethodLabels } from "@/types/payment";
 import { useFinanceBranches, useFinanceRegisters, useFinanceShifts } from "@/hooks/use-finance";
 
@@ -1004,7 +1005,7 @@ export function OrderFormDialog({
                         )}
                         {p.dueDate && (
                           <span className="text-xs text-muted-foreground">
-                            سررسید: {p.dueDate}
+                            سررسید: {formatOrderPersianDate(p.dueDate)}
                           </span>
                         )}
                       </div>

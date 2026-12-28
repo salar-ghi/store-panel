@@ -4,6 +4,7 @@ import { safeGet, FinanceService } from '@/services/finance-service';
 import { UserService } from '@/services/user-service';
 import { WarehouseService } from '@/services/warehouse-service';
 import { OrderService, normalizeOrder } from '@/services/order-service';
+import { formatOrderPersianDate } from '@/lib/persian-date';
 import type { Order } from '@/types/order';
 
 describe('Server-side pagination and safeGet improvements', () => {
@@ -243,6 +244,36 @@ describe('Server-side pagination and safeGet improvements', () => {
       expect(detail.customerAddress).toBe('تهران، خیابان ولیعصر');
       expect(detail.items).toHaveLength(1);
       expect(detail.itemCount).toBe(1);
+    });
+
+    it('formatOrderPersianDate formats YYYY-MM-DD, ISO timestamps with optional time, and invalid/empty dates safely', () => {
+      expect(formatOrderPersianDate(null)).toBe('—');
+      expect(formatOrderPersianDate(undefined)).toBe('—');
+      expect(formatOrderPersianDate('')).toBe('—');
+      expect(formatOrderPersianDate('   ')).toBe('—');
+      expect(formatOrderPersianDate('not-a-date')).toBe('—');
+      expect(formatOrderPersianDate('0001-01-01T00:00:00')).toBe('—');
+      expect(formatOrderPersianDate('2026-02-31')).toBe('—');
+
+      // Date-only string parsed as local calendar date (no UTC ±1 day shift)
+      expect(formatOrderPersianDate('2026-12-28')).toBe('۱۴۰۵/۱۰/۰۷');
+      expect(formatOrderPersianDate('2026-12-28', { includeTime: true })).toBe('۱۴۰۵/۱۰/۰۷');
+
+      // Full timestamp with local time component
+      const withTime = formatOrderPersianDate('2026-12-28T14:35:00', { includeTime: true });
+      expect(withTime).toBe('۱۴۰۵/۱۰/۰۷ - ۱۴:۳۵');
+      expect(formatOrderPersianDate('2026-12-28T14:35:00')).toBe('۱۴۰۵/۱۰/۰۷');
+
+      // normalizeOrder promotes orderDate into date when date is omitted
+      const normalized = normalizeOrder({
+        id: 'ORD-55',
+        customer: 'امیر',
+        orderDate: '2026-12-28T09:15:00',
+        total: 100000,
+        status: 'pending',
+      } as unknown as Order);
+      expect(normalized.date).toBe('2026-12-28T09:15:00');
+      expect(formatOrderPersianDate(normalized.orderDate ?? normalized.date)).toBe('۱۴۰۵/۱۰/۰۷');
     });
   });
 });

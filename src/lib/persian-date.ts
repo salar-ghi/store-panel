@@ -66,6 +66,69 @@ export function formatPersianDateShort(date: Date | string | undefined | null): 
   return `${toPersianDigits(jy)}/${toPersianDigits(String(jm).padStart(2, "0"))}/${toPersianDigits(String(jd).padStart(2, "0"))}`;
 }
 
+/**
+ * Safely formats order dates (YYYY-MM-DD local calendar or ISO timestamps) to
+ * Persian Jalali (e.g. "۱۴۰۵/۱۰/۰۷"), returning "—" when empty or invalid.
+ */
+export function formatOrderPersianDate(
+  raw?: string | Date | null,
+  options?: { includeTime?: boolean },
+): string {
+  if (raw === null || raw === undefined || raw === "") return "—";
+
+  let date: Date;
+  let hasTime = false;
+
+  if (raw instanceof Date) {
+    if (isNaN(raw.getTime()) || raw.getFullYear() < 1900) return "—";
+    date = raw;
+    hasTime = true;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return "—";
+
+    const dateOnlyMatch = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (dateOnlyMatch) {
+      const y = Number(dateOnlyMatch[1]);
+      const m = Number(dateOnlyMatch[2]);
+      const d = Number(dateOnlyMatch[3]);
+      if (y < 1900 || m < 1 || m > 12 || d < 1 || d > 31) return "—";
+      const localDate = new Date(y, m - 1, d);
+      if (
+        isNaN(localDate.getTime()) ||
+        localDate.getFullYear() !== y ||
+        localDate.getMonth() !== m - 1 ||
+        localDate.getDate() !== d
+      ) {
+        return "—";
+      }
+      date = localDate;
+      hasTime = false;
+    } else {
+      const parsed = new Date(trimmed);
+      if (isNaN(parsed.getTime()) || parsed.getFullYear() < 1900) return "—";
+      date = parsed;
+      hasTime = /[T\s]\d{1,2}:\d{2}/.test(trimmed);
+    }
+  } else {
+    return "—";
+  }
+
+  const jalaliDate = formatPersianDateShort(date);
+  if (!jalaliDate) return "—";
+
+  if (options?.includeTime && hasTime) {
+    const time = date.toLocaleTimeString("fa-IR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    return `${jalaliDate} - ${time}`;
+  }
+
+  return jalaliDate;
+}
+
 /** Convert digits to Persian/Farsi numerals */
 export function toPersianDigits(num: number | string): string {
   const persianDigits = ["۰", "۱", "۲", "۳", "۴", "۵", "۶", "۷", "۸", "۹"];

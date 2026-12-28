@@ -19,6 +19,7 @@ const ReturnOrderDialog = lazy(() =>
 );
 import { ReturnReasonLabels } from "@/types/order";
 import { formatPrice } from "@/lib/format";
+import { formatOrderPersianDate } from "@/lib/persian-date";
 import { cn } from "@/lib/utils";
 
 type RetStatus = "pending" | "approved" | "rejected" | "completed";
@@ -44,11 +45,7 @@ const statusMeta: Record<RetStatus, { label: string; cls: string; icon: any }> =
   rejected: { label: "رد شده", cls: "bg-destructive/10 text-destructive border-destructive/20", icon: XCircle },
 };
 
-const fmtDate = (d?: string) => {
-  if (!d) return "—";
-  const dt = new Date(d);
-  return isNaN(dt.getTime()) ? d : dt.toLocaleDateString("fa-IR");
-};
+const fmtDate = (d?: string) => formatOrderPersianDate(d);
 const money = (n: number) => {
   try { return formatPrice(n); } catch { return new Intl.NumberFormat("fa-IR").format(n); }
 };
@@ -60,7 +57,7 @@ function normalize(r: any): ReturnRow {
     id: String(r.id ?? r.returnId ?? ""),
     orderId: String(r.orderId ?? r.originalOrder ?? ""),
     customer: r.customer ?? r.customerName ?? "—",
-    date: r.date ?? r.createdAt,
+    date: r.orderDate ?? r.date ?? r.createdAt,
     itemsCount: items.length || Number(r.itemsCount ?? r.items ?? 0) || 0,
     totalRefund: Number(r.totalRefund ?? r.amount ?? 0),
     reason: r.reason ?? items[0]?.reason,
@@ -195,7 +192,7 @@ export default function ReturnedOrders() {
                       <div className="text-xs text-muted-foreground">سفارش {r.orderId}</div>
                     </TableCell>
                     <TableCell>{r.customer}</TableCell>
-                    <TableCell className="text-muted-foreground">{fmtDate(r.date)}</TableCell>
+                    <TableCell className="text-muted-foreground whitespace-nowrap tabular-nums">{fmtDate(r.date)}</TableCell>
                     <TableCell>{r.itemsCount.toLocaleString("fa-IR")}</TableCell>
                     <TableCell><Badge variant="secondary" className="font-normal">{reasonLabel(r.reason)}</Badge></TableCell>
                     <TableCell className="font-medium">{money(r.totalRefund)}</TableCell>
@@ -249,7 +246,10 @@ export default function ReturnedOrders() {
             <>
               <SheetHeader className="text-right">
                 <SheetTitle>مرجوعی {selected.id}</SheetTitle>
-                <div className="text-xs text-muted-foreground">سفارش {selected.orderId} · {selected.customer} · {fmtDate(selected.date)}</div>
+                <div className="text-xs text-muted-foreground">
+                  سفارش {selected.orderId} · {selected.customer} ·{" "}
+                  {formatOrderPersianDate(selected.date, { includeTime: true })}
+                </div>
               </SheetHeader>
               <div className="mt-5 space-y-5">
                 <Badge variant="outline" className={cn("gap-1", statusMeta[selected.status].cls)}>

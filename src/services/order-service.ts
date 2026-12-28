@@ -69,6 +69,7 @@ export function normalizeOrder(raw: Order): Order {
   return {
     ...raw,
     customer: raw.customer ?? '',
+    date: raw.date ?? raw.orderDate ?? '',
     items,
     itemCount,
   };

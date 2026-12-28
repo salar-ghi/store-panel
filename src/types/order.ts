@@ -109,6 +109,7 @@ export interface Order {
   /** Optional basket the order was converted from (storefront carts). */
   basketId?: string;
   date: string;
+  orderDate?: string;
   notes?: string;
 }
 

@@ -33,6 +33,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { formatPrice, formatPersianNumber } from "@/lib/format";
+import { formatOrderPersianDate } from "@/lib/persian-date";
 import {
   BarChart,
   Bar,
@@ -464,8 +465,8 @@ export default function OrdersAnalytics() {
                               {STATUS_LABELS[o.status]}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {o.date}
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                            {formatOrderPersianDate(o.orderDate ?? o.date)}
                           </TableCell>
                         </TableRow>
                       ))}
