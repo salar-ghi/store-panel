@@ -168,12 +168,9 @@ export default function BehaviorAnalytics() {
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Badge className="bg-white/15 text-primary-foreground border-white/20 gap-1.5">
-                <Sparkles className="h-3.5 w-3.5" />
+                
                 هوش رفتاری فروشگاه و بهینه‌سازی تبدیل
               </Badge>
-              <span className="text-xs text-primary-foreground/85">
-                جداول خلاصه CQRS • کش ۵ دقیقه‌ای • صفحه‌بندی ۲۰تایی سرور
-              </span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight md:text-3xl">
               تحلیل رفتار کاربران، قیف فروش و KPIهای رشد

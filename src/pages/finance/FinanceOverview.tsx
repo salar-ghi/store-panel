@@ -61,7 +61,8 @@ export default function FinanceOverview() {
         <div className="relative flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2 text-sm opacity-90">
-              <Sparkles className="h-4 w-4" /> ماژول مدیریت مالی هوشمند
+              {/* <Sparkles className="h-4 w-4" /> */}
+               ماژول مدیریت مالی هوشمند
             </div>
             <h1 className="text-2xl md:text-3xl font-bold mt-2">داشبورد مالی</h1>
             <p className="opacity-90 mt-1 max-w-xl text-sm">
