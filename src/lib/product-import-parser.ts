@@ -1,3 +1,5 @@
+import { toEnglishDigits } from '@/lib/format';
+import { parseWarrantyInfo } from '@/lib/warranty';
 import type { AttributeDataType, ProductAttributeValue } from '@/types/attribute';
 import type {
   DimensionUnit,
@@ -19,28 +21,7 @@ import type {
   ParsedSourceUrl,
 } from '@/types/product-import';
 
-const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
-const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-
-/** Converts Persian and Arabic-Indic numerals into ASCII 0-9. */
-export function toEnglishDigits(input: string): string {
-  if (!input) return '';
-  let out = '';
-  for (const ch of input) {
-    const pIdx = PERSIAN_DIGITS.indexOf(ch);
-    if (pIdx !== -1) {
-      out += String(pIdx);
-      continue;
-    }
-    const aIdx = ARABIC_DIGITS.indexOf(ch);
-    if (aIdx !== -1) {
-      out += String(aIdx);
-      continue;
-    }
-    out += ch;
-  }
-  return out;
-}
+export { toEnglishDigits };
 
 /** Standardizes Arabic-script variants (ي/ك/ة) into canonical Persian characters while keeping ZWNJ. */
 export function normalizePersianText(input?: string | null): string {
@@ -1399,9 +1380,11 @@ export function parseDigikalaV2Payload(
     const sizeName = normalizePersianText(
       asNonEmptyString(sizeRec?.title_fa ?? sizeRec?.title),
     ) || undefined;
-    const warrantyName = normalizePersianText(
+    const rawWarrantyName = normalizePersianText(
       asNonEmptyString(warrantyRec?.title_fa ?? warrantyRec?.title),
-    ) || undefined;
+    );
+    const parsedWarranty = parseWarrantyInfo(rawWarrantyName);
+    const warrantyName = rawWarrantyName || undefined;
     const sellerName = normalizePersianText(
       asNonEmptyString(sellerRec?.title_fa ?? sellerRec?.title),
     ) || undefined;
@@ -1418,6 +1401,7 @@ export function parseDigikalaV2Payload(
       colorHex,
       sizeName,
       warrantyName,
+      warrantyDurationMonths: parsedWarranty.warrantyDurationMonths,
       sellerName,
       sellerRating:
         typeof sellerRatingRec?.total_rate === 'number'
@@ -1966,6 +1950,7 @@ export function parseDigikalaV2Payload(
           name: selectedOffer.sellerName,
           rating: selectedOffer.sellerRating,
           warranty: selectedOffer.warrantyName,
+          warrantyDurationMonths: selectedOffer.warrantyDurationMonths,
           isOfficial: selectedOffer.isOfficialSeller,
           sku: selectedOffer.sku,
           colorName: selectedOffer.colorName,

@@ -125,7 +125,7 @@ export function parseJwtIdentity(token: string): JwtIdentityClaims {
     str(parsed.mobile) ??
     str(parsed['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/mobilephone']);
 
-  const rawIsAdmin = parsed.isAdmin ?? parsed.is_admin;
+  const rawIsAdmin = parsed.isAdmin ?? parsed.is_admin ?? parsed.IsAdmin;
   const isAdmin =
     typeof rawIsAdmin === 'boolean'
       ? rawIsAdmin

@@ -54,10 +54,15 @@ import {
 import { ProductImportMetadata } from "@/types/product-import";
 import { StorageService } from "@/services/storage-service";
 import { formatDateOnly, parseDateOnly, resolveReorderLimit } from "@/services/product-service";
-import { Warehouse, Scale } from "lucide-react";
+import { Warehouse, Scale, ShieldCheck } from "lucide-react";
 import { StorageLocationPicker } from "./StorageLocationPicker";
 import { PriceInput } from "@/components/ui/price-input";
 import { formatPrice, formatPersianNumber } from "@/lib/format";
+import {
+  WARRANTY_DURATION_PRESETS,
+  formatWarrantyLabel,
+  warrantyDurationMonthsSchema,
+} from "@/lib/warranty";
 
 // Weight unit options
 const weightUnits: { value: WeightUnit; label: string }[] = [
@@ -189,6 +194,12 @@ const formSchema = z.object({
   ).nullable().optional(),
   pricingStrategy: z.enum(['fifo', 'latest', 'average']).nullable().optional(),
   salesUnit: salesUnitSchema,
+  warrantyName: z
+    .string()
+    .max(150, { message: "نام گارانتی نباید بیشتر از ۱۵۰ کاراکتر باشد." })
+    .nullable()
+    .optional(),
+  warrantyDurationMonths: warrantyDurationMonthsSchema,
 });
 
 
@@ -347,6 +358,8 @@ export function ProductForm({
       attributes: (initialData?.attributes || []).filter((a) => a?.key?.trim() && a?.value?.trim()),
       pricingStrategy: initialData?.pricingStrategy || 'fifo',
       salesUnit: initialData?.salesUnit || { mode: 'piece', weightUnit: 'kilogram' },
+      warrantyName: initialData?.warrantyName ?? "",
+      warrantyDurationMonths: initialData?.warrantyDurationMonths ?? null,
     },
   });
 
@@ -389,6 +402,18 @@ export function ProductForm({
     const resolvedCover = coverImage && productImages.includes(coverImage)
       ? coverImage
       : productImages[0];
+
+    const normalizedWarrantyName = data.warrantyName?.trim() || null;
+    const normalizedWarrantyMonths =
+      typeof data.warrantyDurationMonths === "number" &&
+      Number.isFinite(data.warrantyDurationMonths) &&
+      data.warrantyDurationMonths > 0
+        ? Math.trunc(data.warrantyDurationMonths)
+        : null;
+    const warrantyLabel = formatWarrantyLabel(
+      normalizedWarrantyName,
+      normalizedWarrantyMonths,
+    );
 
     const productData: CreateProductRequest = {
       name: data.name,
@@ -460,6 +485,9 @@ export function ProductForm({
             packLabel: data.salesUnit.packLabel ?? undefined,
           }
         : undefined,
+      warrantyName: normalizedWarrantyName,
+      warrantyDurationMonths: normalizedWarrantyMonths,
+      warrantyLabel,
     };
     
     await onSubmit(productData);
@@ -531,7 +559,7 @@ export function ProductForm({
     {
       key: "basic",
       label: "اطلاعات اولیه",
-      fields: ["name", "description", "categoryId", "brandId", "supplierId", "status", "availability"],
+      fields: ["name", "description", "warrantyName", "warrantyDurationMonths", "categoryId", "brandId", "supplierId", "status", "availability"],
     },
     { key: "content", label: "معرفی محصول", fields: [] },
     {
@@ -990,6 +1018,101 @@ export function ProductForm({
                     );
                   }}
                 />
+              </CardContent>
+            </Card>
+
+            {/* Section: Warranty */}
+            <Card className="shadow-none">
+              <CardHeader className="py-4">
+                <CardTitle className="text-base flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-primary" />
+                  گارانتی و خدمات پس از فروش (اختیاری)
+                </CardTitle>
+                <CardDescription>
+                  نام شرکت گارانتی‌کننده و مدت اعتبار گارانتی را مشخص کنید
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <FormField
+                    control={form.control}
+                    name="warrantyName"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>نام گارانتی</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="مثلاً: گارانتی داریا همراه یا گارانتی شرکتی"
+                            {...field}
+                            value={field.value ?? ""}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          نام شرکت یا نوع گارانتی کالا (اختیاری)
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="warrantyDurationMonths"
+                    render={({ field }) => {
+                      const currentMonths =
+                        field.value === null || field.value === undefined || field.value === ("" as unknown)
+                          ? null
+                          : Number(field.value);
+                      return (
+                        <FormItem>
+                          <FormLabel>مدت گارانتی (ماه)</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="number"
+                              min={0}
+                              step={1}
+                              placeholder="مثلاً: ۱۸"
+                              value={field.value ?? ""}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                field.onChange(raw === "" ? null : raw);
+                              }}
+                              onBlur={field.onBlur}
+                              name={field.name}
+                              ref={field.ref}
+                            />
+                          </FormControl>
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            {WARRANTY_DURATION_PRESETS.map((preset) => {
+                              const isSelected =
+                                preset.months === null
+                                  ? currentMonths === null || currentMonths === 0 || Number.isNaN(currentMonths)
+                                  : currentMonths === preset.months;
+                              return (
+                                <Button
+                                  key={preset.label}
+                                  type="button"
+                                  size="sm"
+                                  variant={isSelected ? "default" : "outline"}
+                                  className="h-7 px-2.5 text-xs rounded-full"
+                                  onClick={() => {
+                                    form.setValue("warrantyDurationMonths", preset.months, {
+                                      shouldDirty: true,
+                                      shouldValidate: true,
+                                    });
+                                  }}
+                                >
+                                  {preset.label}
+                                </Button>
+                              );
+                            })}
+                          </div>
+                          <FormMessage />
+                        </FormItem>
+                      );
+                    }}
+                  />
+                </div>
               </CardContent>
             </Card>
 

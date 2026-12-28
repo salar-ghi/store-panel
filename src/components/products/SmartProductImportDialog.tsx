@@ -65,9 +65,10 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
-import { formatPersianNumber, formatPrice } from '@/lib/format';
+import { formatPersianNumber, formatPrice, toEnglishDigits } from '@/lib/format';
 import { resolveImageUrl } from '@/lib/image-upload';
 import { parseExternalProductUrl } from '@/lib/product-import-parser';
+import { WARRANTY_DURATION_PRESETS, parseWarrantyInfo } from '@/lib/warranty';
 import { cn } from '@/lib/utils';
 import { AttributeService } from '@/services/attribute-service';
 import { BrandService } from '@/services/brand-service';
@@ -163,6 +164,8 @@ export function SmartProductImportDialog({
     description: '',
     status: 'active',
     availability: 'draft',
+    warrantyName: '',
+    warrantyDurationMonths: null,
     categoryMode: 'create_chain',
     brandMode: 'create_new',
     supplierMode: 'existing',
@@ -302,6 +305,12 @@ export function SmartProductImportDialog({
     const topGallery = payload.images.slice(0, MAX_GALLERY_IMAGES).map((img) => img.url);
     const mainImg = payload.images.find((i) => i.isMain)?.url || topGallery[0] || '';
 
+    const rawWarranty =
+      payload.selectedOffer?.warrantyName ||
+      payload.sellerReference?.warranty ||
+      payload.specifications.find((s) => s.suggestedCode === 'warranty')?.joinedValue;
+    const parsedWarranty = parseWarrantyInfo(rawWarranty);
+
     const defaultSupplierId =
       linkedUserSupplier?.id ?? (suppliers.length === 1 ? suppliers[0].id : undefined);
 
@@ -318,6 +327,8 @@ export function SmartProductImportDialog({
       status: 'active',
       availability: 'draft',
       selectedOfferId: payload.selectedOffer?.externalVariantId,
+      warrantyName: parsedWarranty.warrantyName ?? '',
+      warrantyDurationMonths: parsedWarranty.warrantyDurationMonths,
       categoryMode: catPlan.matchedCategory
         ? 'existing'
         : canCreateCategory
@@ -488,10 +499,19 @@ export function SmartProductImportDialog({
   const handleOfferChange = (offerId: string) => {
     setSelectedOfferId(offerId);
     const found = crawled?.offers.find((o) => o.externalVariantId === offerId);
+    const parsedWarranty = found?.warrantyName
+      ? parseWarrantyInfo(found.warrantyName)
+      : null;
     setAnswers((prev) => ({
       ...prev,
       selectedOfferId: offerId,
       sellingPrice: found ? found.sellingPriceIrt : prev.sellingPrice,
+      ...(parsedWarranty
+        ? {
+            warrantyName: parsedWarranty.warrantyName ?? '',
+            warrantyDurationMonths: parsedWarranty.warrantyDurationMonths,
+          }
+        : {}),
     }));
   };
 
@@ -1324,6 +1344,73 @@ export function SmartProductImportDialog({
                         )}
                       </div>
                     )}
+
+                    {/* Warranty Fields (Auto-populated from Digikala & editable before transfer) */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-muted-foreground">نام گارانتی (تب ۱)</Label>
+                        <Input
+                          value={answers.warrantyName ?? ''}
+                          onChange={(e) =>
+                            setAnswers((p) => ({ ...p, warrantyName: e.target.value }))
+                          }
+                          placeholder="مثلاً: گارانتی داریا همراه یا گارانتی شرکتی"
+                          className="h-9 text-xs"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-muted-foreground">مدت گارانتی (ماه)</Label>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            step={1}
+                            value={answers.warrantyDurationMonths ?? ''}
+                            onChange={(e) => {
+                              const raw = toEnglishDigits(e.target.value).trim();
+                              if (!raw) {
+                                setAnswers((p) => ({ ...p, warrantyDurationMonths: null }));
+                                return;
+                              }
+                              const num = parseInt(raw, 10);
+                              setAnswers((p) => ({
+                                ...p,
+                                warrantyDurationMonths: Number.isFinite(num) && num >= 0 ? num : null,
+                              }));
+                            }}
+                            placeholder="مثلاً: ۱۸"
+                            className="h-9 text-xs w-28"
+                          />
+                          <div className="flex flex-wrap items-center gap-1">
+                            {WARRANTY_DURATION_PRESETS.map((preset) => {
+                              const active =
+                                preset.months === null
+                                  ? answers.warrantyDurationMonths == null ||
+                                    answers.warrantyDurationMonths === 0
+                                  : answers.warrantyDurationMonths === preset.months;
+                              return (
+                                <Button
+                                  key={preset.label}
+                                  type="button"
+                                  size="sm"
+                                  variant={active ? 'default' : 'outline'}
+                                  className="h-7 px-2 text-[11px] rounded-full"
+                                  onClick={() =>
+                                    setAnswers((p) => ({
+                                      ...p,
+                                      warrantyDurationMonths: preset.months,
+                                    }))
+                                  }
+                                >
+                                  {preset.label}
+                                </Button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">

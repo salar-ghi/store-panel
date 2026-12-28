@@ -64,6 +64,7 @@ export interface CrawledVariantOffer {
   sizeName?: string;
   capacityName?: string;
   warrantyName?: string;
+  warrantyDurationMonths?: number | null;
   sellerName?: string;
   sellerRating?: number;
   isOfficialSeller?: boolean;
@@ -123,6 +124,7 @@ export interface CrawledProductPayload {
     name?: string;
     rating?: number;
     warranty?: string;
+    warrantyDurationMonths?: number | null;
     isOfficial?: boolean;
     sku?: string;
     colorName?: string;
@@ -198,6 +200,8 @@ export interface OperatorImportAnswers {
   status: 'active' | 'inactive';
   availability: 'available' | 'unavailable' | 'discontinued' | 'draft' | 'out_of_stock';
   selectedOfferId?: string;
+  warrantyName?: string | null;
+  warrantyDurationMonths?: number | null;
 
   // Category
   categoryMode: 'existing' | 'create_chain';

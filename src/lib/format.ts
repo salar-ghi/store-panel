@@ -12,18 +12,32 @@ import { toPersianDigits } from './persian-date';
 const PERSIAN_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
 const ARABIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
 
+/** Convert Persian and Arabic-Indic numerals into ASCII 0-9. */
+export function toEnglishDigits(input: string): string {
+  if (!input) return '';
+  let out = '';
+  for (const ch of input) {
+    const pIdx = PERSIAN_DIGITS.indexOf(ch);
+    if (pIdx !== -1) {
+      out += String(pIdx);
+      continue;
+    }
+    const aIdx = ARABIC_DIGITS.indexOf(ch);
+    if (aIdx !== -1) {
+      out += String(aIdx);
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
 /** Strip all non-digit / non-dot characters, supporting Persian/Arabic digits. */
 export function parseNumeric(value: string | number | null | undefined): number {
   if (value == null || value === '') return 0;
   if (typeof value === 'number') return isFinite(value) ? value : 0;
 
-  let normalized = value.toString();
-  for (let i = 0; i < 10; i++) {
-    normalized = normalized
-      .replace(new RegExp(PERSIAN_DIGITS[i], 'g'), String(i))
-      .replace(new RegExp(ARABIC_DIGITS[i], 'g'), String(i));
-  }
-  normalized = normalized.replace(/[٬,\s]/g, '');
+  const normalized = toEnglishDigits(value.toString()).replace(/[٬,\s]/g, '');
   const n = Number(normalized);
   return isFinite(n) ? n : 0;
 }

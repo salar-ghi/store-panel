@@ -137,6 +137,9 @@ export interface Product extends ProductGlobalFacetFields {
   /** Typed EAV values driven by the category's attribute definitions. */
   attributeValues?: ProductAttributeValue[];
   contentBlocks?: ProductContentBlock[];
+  warrantyName?: string | null;
+  warrantyDurationMonths?: number | null;
+  warrantyLabel?: string | null;
 }
 
 export type ProductContentBlockType = 'heading' | 'paragraph' | 'image';
@@ -173,6 +176,9 @@ export interface CreateProductRequest {
   salesUnit?: SalesUnitConfig;
   attributeValues?: ProductAttributeValue[];
   contentBlocks?: ProductContentBlock[];
+  warrantyName?: string | null;
+  warrantyDurationMonths?: number | null;
+  warrantyLabel?: string | null;
 }
 
 export interface UpdateProductRequest {
@@ -198,6 +204,9 @@ export interface UpdateProductRequest {
   salesUnit?: SalesUnitConfig;
   attributeValues?: ProductAttributeValue[];
   contentBlocks?: ProductContentBlock[];
+  warrantyName?: string | null;
+  warrantyDurationMonths?: number | null;
+  warrantyLabel?: string | null;
 }
 
 // Global (cross-category) facet fields, indexed on every product.

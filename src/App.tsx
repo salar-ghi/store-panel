@@ -8,7 +8,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { Layout } from "@/components/layout";
 import { Loader2 } from "lucide-react";
 import { useAuthStore } from "@/store/auth-store";
-import { getToken, isTokenValid, msUntilExpiry, parseJwtRoles } from "@/lib/token";
+import { getToken, isTokenValid, msUntilExpiry, parseJwtIdentity, parseJwtRoles } from "@/lib/token";
 import { hasAdminPanelRole } from "@/lib/admin-roles";
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
@@ -88,11 +88,13 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const valid = isTokenValid();
   const currentToken = getToken() || '';
   const jwtRoles = parseJwtRoles(currentToken);
+  const jwtIdentity = parseJwtIdentity(currentToken);
   const roleAllowed =
     valid &&
     hasAdminPanelRole(
       jwtRoles.length > 0 ? jwtRoles : user?.roles,
       jwtRoles.length > 0 ? undefined : user?.role,
+      user?.isAdmin ?? jwtIdentity.isAdmin,
     );
 
   useEffect(() => {

@@ -35,7 +35,9 @@ import {
   TrendingUp,
   AlertTriangle,
   CheckCircle2,
+  ShieldCheck,
 } from "lucide-react";
+import { formatWarrantyLabel } from "@/lib/warranty";
 
 interface ViewProductDialogProps {
   product: Product;
@@ -132,6 +134,9 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
   const reorderLimit = product.stock?.reorderThreshold ?? product.reorderLevel ?? 0;
   const lowStock = stock <= (reorderLimit > 0 ? reorderLimit : 5);
   const cover = product.coverImage || product.images?.[0];
+  const resolvedWarrantyLabel =
+    product.warrantyLabel ||
+    formatWarrantyLabel(product.warrantyName, product.warrantyDurationMonths);
 
   const statusLabel = product.status === "active" ? "منتشر شده (فعال)" : "غیرفعال";
   const availabilityLabel =
@@ -211,6 +216,11 @@ export function ViewProductDialog({ product: baseProduct, open, onOpenChange }: 
                 {product.brandName && (
                   <Badge variant="outline" className="gap-1">
                     <Building2 className="w-3 h-3" /> {product.brandName}
+                  </Badge>
+                )}
+                {resolvedWarrantyLabel && (
+                  <Badge variant="outline" className="gap-1">
+                    <ShieldCheck className="w-3 h-3" /> {resolvedWarrantyLabel}
                   </Badge>
                 )}
               </div>

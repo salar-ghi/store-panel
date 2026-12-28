@@ -11,6 +11,7 @@ import {
   parseExternalProductUrl,
   parseGenericHtmlOrJsonLd,
 } from '@/lib/product-import-parser';
+import { formatWarrantyLabel, parseWarrantyInfo } from '@/lib/warranty';
 import { AttributeService } from '@/services/attribute-service';
 import { BrandService } from '@/services/brand-service';
 import { CategoryService } from '@/services/category-service';
@@ -1416,6 +1417,21 @@ export class ProductImportService {
         ? crawled.offers.find((o) => o.externalVariantId === answers.selectedOfferId)
         : undefined) ?? crawled.selectedOffer;
 
+    const rawWarranty =
+      activeOffer?.warrantyName ||
+      crawled.sellerReference?.warranty ||
+      crawled.specifications.find((s) => s.suggestedCode === 'warranty')?.joinedValue;
+    const parsedWarranty = parseWarrantyInfo(rawWarranty);
+    const warrantyName =
+      answers.warrantyName !== undefined
+        ? answers.warrantyName?.trim() || null
+        : parsedWarranty.warrantyName;
+    const warrantyDurationMonths =
+      answers.warrantyDurationMonths !== undefined
+        ? answers.warrantyDurationMonths
+        : parsedWarranty.warrantyDurationMonths;
+    const warrantyLabel = formatWarrantyLabel(warrantyName, warrantyDurationMonths);
+
     const todayIso = new Date().toISOString().split('T')[0];
     const sourceRefNote = [
       `واردشده از ${crawled.source.platformLabel}`,
@@ -1440,6 +1456,9 @@ export class ProductImportService {
       supplierId: finalSupplierId,
       status: answers.status,
       availability: answers.availability,
+      warrantyName,
+      warrantyDurationMonths,
+      warrantyLabel,
       images: finalGalleryImages,
       coverImage: finalCoverImage || undefined,
       tags: resolvedTagIds,

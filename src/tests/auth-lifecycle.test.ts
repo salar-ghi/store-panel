@@ -206,38 +206,61 @@ describe('Auth Lifecycle, ApiResponse Envelope, and Access Catalog', () => {
   });
 
   describe('Admin Panel Role Allowlist & Session Enforcement', () => {
+    function encodeUtf8Base64Url(obj: Record<string, unknown>): string {
+      const bytes = new TextEncoder().encode(JSON.stringify(obj));
+      let binary = '';
+      for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+      }
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
     function createRoleJwt(expSeconds: number, roles: string[]): string {
-      const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-      const payload = btoa(
-        JSON.stringify({
-          sub: '99',
-          exp: expSeconds,
-          username: '09120000000',
-          'http://schemas.microsoft.com/ws/2008/06/identity/claims/role': roles,
-        }),
-      );
+      const header = encodeUtf8Base64Url({ alg: 'HS256', typ: 'JWT' });
+      const payload = encodeUtf8Base64Url({
+        sub: '99',
+        exp: expSeconds,
+        username: '09120000000',
+        'http://schemas.microsoft.com/ws/2008/06/identity/claims/role': roles,
+      });
       return `${header}.${payload}.mockSig`;
     }
 
-    it('allows only admin, manager, and accountant in any casing', () => {
-      expect(ALLOWED_ADMIN_PANEL_ROLES).toEqual(['admin', 'manager', 'accountant']);
+    it('allows admin, superadmin, administrator, manager, accountant, Persian roles, and isAdmin=true', () => {
+      expect(ALLOWED_ADMIN_PANEL_ROLES).toEqual([
+        'admin',
+        'superadmin',
+        'administrator',
+        'manager',
+        'accountant',
+        'مدیر کل',
+        'مدیر',
+        'حسابدار',
+      ]);
       expect(hasAdminPanelRole(['Admin'])).toBe(true);
+      expect(hasAdminPanelRole(['SuperAdmin'])).toBe(true);
+      expect(hasAdminPanelRole(['Administrator'])).toBe(true);
       expect(hasAdminPanelRole(['  MANAGER  '])).toBe(true);
       expect(hasAdminPanelRole(['AcCoUnTaNt'])).toBe(true);
+      expect(hasAdminPanelRole(['مدیر کل'])).toBe(true);
+      expect(hasAdminPanelRole(['مدیر'])).toBe(true);
+      expect(hasAdminPanelRole(['حسابدار'])).toBe(true);
       expect(hasAdminPanelRole(['Customer', 'accountant'])).toBe(true);
       expect(hasAdminPanelRole([], 'Manager')).toBe(true);
+      expect(hasAdminPanelRole([], null, true)).toBe(true);
+      expect(hasAdminPanelRole(['User'], 'User', true)).toBe(true);
 
       expect(hasAdminPanelRole(['Customer'])).toBe(false);
-      expect(hasAdminPanelRole(['User'])).toBe(false);
+      expect(hasAdminPanelRole(['User'], 'User', false)).toBe(false);
       expect(hasAdminPanelRole(['Guest'])).toBe(false);
       expect(hasAdminPanelRole([])).toBe(false);
-      expect(hasAdminPanelRole(null, null)).toBe(false);
+      expect(hasAdminPanelRole(null, null, false)).toBe(false);
       expect(hasAdminPanelRole(undefined, 'customer')).toBe(false);
     });
 
-    it('calls /api/Auth/admin/login and allows Admin, Manager, Accountant in any casing', async () => {
+    it('calls /api/Auth/admin/login and allows Admin, SuperAdmin, Manager, Accountant, and isAdmin=true', async () => {
       const expSec = Math.floor(Date.now() / 1000) + 3600;
-      const cases = ['ADMIN', 'manager', 'AcCoUnTaNt'];
+      const cases = ['ADMIN', 'SuperAdmin', 'Administrator', 'manager', 'AcCoUnTaNt', 'مدیر کل'];
 
       for (const role of cases) {
         clearToken();
@@ -267,6 +290,75 @@ describe('Auth Lifecycle, ApiResponse Envelope, and Access Catalog', () => {
         expect(useAuthStore.getState().isAuthenticated).toBe(true);
         expect(useAuthStore.getState().checkAuth()).toBe(true);
       }
+
+      // isAdmin=true with empty roles also succeeds on login & checkAuth
+      clearToken();
+      useAuthStore.setState({ user: null, token: null, isAuthenticated: false, error: null });
+      const isAdminJwt = `${encodeUtf8Base64Url({ alg: 'HS256', typ: 'JWT' })}.${encodeUtf8Base64Url({
+        sub: '100',
+        exp: expSec,
+        username: 'super_owner',
+        isAdmin: true,
+      })}.mockSig`;
+      vi.spyOn(apiClient, 'post').mockImplementationOnce(async () => ({
+        data: {
+          success: true,
+          data: {
+            token: isAdminJwt,
+            refreshToken: 'rt-is-admin',
+            user: { id: '100', username: 'super_owner', roles: [], isAdmin: true },
+          },
+        },
+      }));
+
+      await useAuthStore.getState().login({ PhoneNumber: 'super_owner', password: 'secret' });
+      expect(getToken()).toBe(isAdminJwt);
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+      expect(useAuthStore.getState().checkAuth()).toBe(true);
+    });
+
+    it('normalizes Persian/Arabic digits and trims PhoneNumber before /api/Auth/admin/login', async () => {
+      const expSec = Math.floor(Date.now() / 1000) + 3600;
+      const jwt = createRoleJwt(expSec, ['SuperAdmin']);
+      let sentBody: unknown = null;
+
+      vi.spyOn(apiClient, 'post').mockImplementationOnce(async (_url: string, body: unknown) => {
+        sentBody = body;
+        return {
+          data: {
+            success: true,
+            data: {
+              token: jwt,
+              user: { id: '101', username: '09123456789', roles: ['SuperAdmin'], isAdmin: true },
+            },
+          },
+        };
+      });
+
+      await useAuthStore
+        .getState()
+        .login({ PhoneNumber: '  ۰۹۱۲۳۴۵٦٧٨٩  ', password: 'secret' });
+
+      expect(sentBody).toEqual({
+        PhoneNumber: '09123456789',
+        password: 'secret',
+      });
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+
+    it('surfaces clear Persian 404 error when /api/Auth/admin/login returns 404', async () => {
+      const toastErrorSpy = vi.spyOn(toast, 'error').mockImplementation(() => 'mock-id');
+      vi.spyOn(apiClient, 'post').mockRejectedValueOnce({
+        response: { status: 404, data: {} },
+      });
+
+      await useAuthStore.getState().login({ PhoneNumber: '09120000000', password: 'secret' });
+
+      expect(useAuthStore.getState().isAuthenticated).toBe(false);
+      expect(useAuthStore.getState().error).toBe('مسیر ورود مدیر در سرور یافت نشد (404)');
+      expect(toastErrorSpy).toHaveBeenCalledWith('مسیر ورود مدیر در سرور یافت نشد (404)', {
+        id: 'auth-login-err',
+      });
     });
 
     it('rejects Customer, User, Guest, and empty roles on login without storing tokens', async () => {

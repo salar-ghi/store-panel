@@ -4,6 +4,7 @@ import { User, LoginRequest, SignupRequest, AuthResponse, AuthPayload } from '@/
 import apiClient from '@/lib/api-client';
 import { toast } from 'sonner';
 import { persianNotification } from '@/lib/notification-message';
+import { toEnglishDigits } from '@/lib/format';
 import {
   ADMIN_ACCESS_DENIED_MESSAGE,
   hasAdminPanelRole,
@@ -68,11 +69,13 @@ export const useAuthStore = create<AuthState>()(
         }
         const currentToken = getToken();
         const jwtRoles = currentToken ? parseJwtRoles(currentToken) : [];
+        const jwtIdentity = currentToken ? parseJwtIdentity(currentToken) : {};
         const currentUser = get().user;
         const effectiveRoles = jwtRoles.length > 0 ? jwtRoles : currentUser?.roles;
         const effectiveSingleRole = jwtRoles.length > 0 ? undefined : currentUser?.role;
+        const effectiveIsAdmin = currentUser?.isAdmin ?? jwtIdentity.isAdmin;
 
-        if (!hasAdminPanelRole(effectiveRoles, effectiveSingleRole)) {
+        if (!hasAdminPanelRole(effectiveRoles, effectiveSingleRole, effectiveIsAdmin)) {
           clearToken();
           set({
             user: null,
@@ -85,7 +88,6 @@ export const useAuthStore = create<AuthState>()(
 
         if (currentToken && currentToken !== get().token) {
           const jwtPermissions = parseJwtPermissions(currentToken);
-          const jwtIdentity = parseJwtIdentity(currentToken);
           set({
             token: currentToken,
             isAuthenticated: true,
@@ -108,11 +110,16 @@ export const useAuthStore = create<AuthState>()(
 
       login: async (credentials) => {
         try {
+          const normalizedCredentials: LoginRequest = {
+            ...credentials,
+            PhoneNumber: toEnglishDigits(credentials.PhoneNumber ?? '').trim(),
+          };
+
           // Offline dev shortcut ONLY when no backend API URL is configured
           if (
             !import.meta.env.VITE_API_URL &&
-            credentials.PhoneNumber === 'admin' &&
-            credentials.password === '123456'
+            normalizedCredentials.PhoneNumber === 'admin' &&
+            normalizedCredentials.password === '123456'
           ) {
             const adminUser: User = {
               id: '1',
@@ -133,7 +140,10 @@ export const useAuthStore = create<AuthState>()(
           }
 
           set({ isLoading: true, error: null });
-          const response = await apiClient.post<AuthResponse>('/api/Auth/admin/login', credentials);
+          const response = await apiClient.post<AuthResponse>(
+            '/api/Auth/admin/login',
+            normalizedCredentials,
+          );
           const payload = unwrapAuthPayload(response.data);
           const resolvedToken = (payload.token || payload.accessToken || '').trim();
 
@@ -153,8 +163,15 @@ export const useAuthStore = create<AuthState>()(
               : rawUser?.role
               ? [rawUser.role]
               : [];
+          const effectiveIsAdmin = rawUser?.isAdmin ?? jwtIdentity.isAdmin;
 
-          if (!hasAdminPanelRole(roles, jwtRoles.length > 0 ? undefined : rawUser?.role)) {
+          if (
+            !hasAdminPanelRole(
+              roles,
+              jwtRoles.length > 0 ? undefined : rawUser?.role,
+              effectiveIsAdmin,
+            )
+          ) {
             clearToken();
             set({
               user: null,
@@ -176,8 +193,12 @@ export const useAuthStore = create<AuthState>()(
             ? {
                 ...rawUser,
                 id: rawUser.id || jwtIdentity.id || '',
-                username: rawUser.username || jwtIdentity.username || credentials.PhoneNumber,
-                phoneNumber: rawUser.phoneNumber || jwtIdentity.phoneNumber || credentials.PhoneNumber,
+                username:
+                  rawUser.username || jwtIdentity.username || normalizedCredentials.PhoneNumber,
+                phoneNumber:
+                  rawUser.phoneNumber ||
+                  jwtIdentity.phoneNumber ||
+                  normalizedCredentials.PhoneNumber,
                 email: rawUser.email ?? jwtIdentity.email,
                 isAdmin: typeof rawUser.isAdmin === 'boolean' ? rawUser.isAdmin : jwtIdentity.isAdmin,
                 roles,
@@ -186,8 +207,8 @@ export const useAuthStore = create<AuthState>()(
               }
             : {
                 id: jwtIdentity.id || '',
-                username: jwtIdentity.username || credentials.PhoneNumber,
-                phoneNumber: jwtIdentity.phoneNumber || credentials.PhoneNumber,
+                username: jwtIdentity.username || normalizedCredentials.PhoneNumber,
+                phoneNumber: jwtIdentity.phoneNumber || normalizedCredentials.PhoneNumber,
                 email: jwtIdentity.email,
                 isAdmin: jwtIdentity.isAdmin,
                 roles,
@@ -221,6 +242,8 @@ export const useAuthStore = create<AuthState>()(
               ? /[\u0600-\u06ff]/.test(serverMsg)
                 ? persianNotification(serverMsg, ADMIN_ACCESS_DENIED_MESSAGE)
                 : ADMIN_ACCESS_DENIED_MESSAGE
+              : status === 404
+              ? 'مسیر ورود مدیر در سرور یافت نشد (404)'
               : persianNotification(
                   serverMsg || errObj.message || '',
                   'نام کاربری یا رمز عبور اشتباه است',

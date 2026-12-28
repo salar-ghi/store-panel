@@ -191,6 +191,9 @@ export function EditProductDialog({ open, onOpenChange, product: baseProduct }: 
     salesUnit: product.salesUnit,
     attributeValues: resolvedAttributeValues,
     contentBlocks: product.contentBlocks || [],
+    warrantyName: product.warrantyName ?? null,
+    warrantyDurationMonths: product.warrantyDurationMonths ?? null,
+    warrantyLabel: product.warrantyLabel ?? null,
   };
 
   const formKey = detail ? `detail-${product.id}` : `base-${product.id}`;

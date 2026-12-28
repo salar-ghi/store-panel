@@ -17,9 +17,15 @@ import {
 } from '@/services/product-import-service';
 import { CategoryService } from '@/services/category-service';
 import { BrandService } from '@/services/brand-service';
+import { ProductService, normalizeProduct } from '@/services/product-service';
 import { SupplierService } from '@/services/supplier-service';
 import { AttributeService } from '@/services/attribute-service';
 import { TagService } from '@/services/tag-service';
+import {
+  formatWarrantyLabel,
+  parseWarrantyInfo,
+  warrantyDurationMonthsSchema,
+} from '@/lib/warranty';
 
 const SAMPLE_DIGIKALA_URL =
   'https://www.digikala.com/product/dkp-20481188/%DA%AF%D9%88%D8%B4%DB%8C-%D9%85%D9%88%D8%A8%D8%A7%DB%8C%D9%84-%D8%A7%D9%BE%D9%84-%D9%85%D8%AF%D9%84-iphone-17-pro-max-zaa-%D8%AA%DA%A9-%D8%B3%DB%8C%D9%85-%DA%A9%D8%A7%D8%B1%D8%AA-esim-%D8%B8%D8%B1%D9%81%DB%8C%D8%AA-256-%DA%AF%DB%8C%DA%AF%D8%A7%D8%A8%D8%A7%DB%8C%D8%AA-%D9%88-%D8%B1%D9%85-12-%DA%AF%DB%8C%DA%AF%D8%A7%D8%A8%D8%A7%DB%8C%D8%AA-%D9%86%D8%A7%D8%AA-%D8%A7%DA%A9%D8%AA%DB%8C%D9%88/?product_id=20481188&variant_id=73610868';
@@ -348,6 +354,9 @@ describe('Smart Product URL Import — Parser, Normalizer & Provisioning', () =>
     expect(result.initialData.stock?.shelfId).toBe(8);
     expect(result.initialData.dimensions?.length).toBe(163);
     expect(result.initialData.variants?.length).toBe(1);
+    expect(result.initialData.warrantyName).toBe('گارانتی ۱۸ ماهه الماس');
+    expect(result.initialData.warrantyDurationMonths).toBe(18);
+    expect(result.initialData.warrantyLabel).toBe('گارانتی ۱۸ ماهه الماس');
     // 5 non-dimension specs selected -> 5 AttributeDefinitions created & bound to categoryId=101 + 5 EAV values!
     expect(assignSpy).toHaveBeenCalledTimes(5);
     expect(result.initialData.attributeValues?.length).toBe(5);
@@ -503,6 +512,7 @@ describe('Smart Product URL Import — Parser, Normalizer & Provisioning', () =>
     expect(payload.selectedOffer?.colorName).toBe('خاکستری تیتانیوم');
     expect(payload.selectedOffer?.colorHex).toBe('#6b7280');
     expect(payload.selectedOffer?.warrantyName).toBe('گارانتی ۱۸ ماهه هما تلکام');
+    expect(payload.selectedOffer?.warrantyDurationMonths).toBe(18);
     expect(payload.selectedOffer?.sellingPriceIrr).toBe(328_500_000);
     expect(payload.selectedOffer?.sellingPriceIrt).toBe(32_850_000);
     expect(payload.selectedOffer?.rrpPriceIrt).toBe(34_500_000);
@@ -512,6 +522,7 @@ describe('Smart Product URL Import — Parser, Normalizer & Provisioning', () =>
     expect(payload.referenceCurrency).toBe('IRT');
     expect(payload.sellerReference?.sku).toBe('DKPC-83017022');
     expect(payload.sellerReference?.warranty).toBe('گارانتی ۱۸ ماهه هما تلکام');
+    expect(payload.sellerReference?.warrantyDurationMonths).toBe(18);
     expect(payload.sellerReference?.colorName).toBe('خاکستری تیتانیوم');
     expect(payload.variants[0].options.find((o) => o.name === 'خاکستری تیتانیوم')?.sku).toBe(
       'DKPC-83017022',
@@ -985,5 +996,56 @@ describe('Smart Product URL Import — Parser, Normalizer & Provisioning', () =>
     expect(res.metadata.warnings.some((w) => w.includes('انتقال 1 تصویر به سرور ناموفق بود'))).toBe(
       true,
     );
+  });
+
+  it('parses warranty duration/name, coerces empty Zod values to null without throwing, and normalizes warranty payloads', () => {
+    expect(parseWarrantyInfo('گارانتی ۱۸ ماهه هما تلکام')).toEqual({
+      warrantyName: 'گارانتی ۱۸ ماهه هما تلکام',
+      warrantyDurationMonths: 18,
+    });
+    expect(parseWarrantyInfo('گارانتی شرکتی')).toEqual({
+      warrantyName: 'گارانتی شرکتی',
+      warrantyDurationMonths: null,
+    });
+    expect(parseWarrantyInfo('گارانتی ۲ ساله داریا')).toEqual({
+      warrantyName: 'گارانتی ۲ ساله داریا',
+      warrantyDurationMonths: 24,
+    });
+    expect(parseWarrantyInfo('بدون گارانتی')).toEqual({
+      warrantyName: null,
+      warrantyDurationMonths: null,
+    });
+
+    expect(formatWarrantyLabel('گارانتی داریا همراه', 18)).toBe('گارانتی داریا همراه (۱۸ ماه)');
+    expect(formatWarrantyLabel('گارانتی ۱۸ ماهه الماس', 18)).toBe('گارانتی ۱۸ ماهه الماس');
+    expect(formatWarrantyLabel(null, 12)).toBe('گارانتی ۱۲ ماهه');
+    expect(formatWarrantyLabel('', null)).toBeNull();
+
+    expect(warrantyDurationMonthsSchema.parse('')).toBeNull();
+    expect(warrantyDurationMonthsSchema.parse('   ')).toBeNull();
+    expect(warrantyDurationMonthsSchema.parse(null)).toBeNull();
+    expect(warrantyDurationMonthsSchema.parse(undefined)).toBeNull();
+    expect(warrantyDurationMonthsSchema.parse(Number.NaN)).toBeNull();
+    expect(warrantyDurationMonthsSchema.parse('۱۸')).toBe(18);
+    expect(warrantyDurationMonthsSchema.parse(24)).toBe(24);
+    expect(warrantyDurationMonthsSchema.safeParse('abc').success).toBe(false);
+    expect(warrantyDurationMonthsSchema.safeParse(-3).success).toBe(false);
+
+    const normalized = normalizeProduct({
+      id: 999,
+      name: 'گوشی تست',
+      description: 'تست',
+      categoryId: 1,
+      brandId: 2,
+      supplierId: 3,
+      status: 'active',
+      availability: 'available',
+      WarrantyName: 'گارانتی داریا همراه',
+      WarrantyDurationMonths: 18,
+      WarrantyLabel: 'گارانتی داریا همراه (۱۸ ماه)',
+    } as unknown as Parameters<typeof normalizeProduct>[0]);
+    expect(normalized.warrantyName).toBe('گارانتی داریا همراه');
+    expect(normalized.warrantyDurationMonths).toBe(18);
+    expect(normalized.warrantyLabel).toBe('گارانتی داریا همراه (۱۸ ماه)');
   });
 });

@@ -355,6 +355,32 @@ export function normalizeProduct(rawInput: Product): Product {
   const categoryId = toOptionalNum(r.categoryId ?? r.CategoryId ?? nestedCategory?.id ?? nestedCategory?.Id) ?? rawInput.categoryId;
   const brandId = toOptionalNum(r.brandId ?? r.BrandId ?? nestedBrand?.id ?? nestedBrand?.Id) ?? rawInput.brandId;
 
+  const rawWarrantyName = r.warrantyName ?? r.WarrantyName;
+  const warrantyName =
+    typeof rawWarrantyName === 'string' && rawWarrantyName.trim()
+      ? rawWarrantyName.trim()
+      : rawWarrantyName === null
+        ? null
+        : undefined;
+
+  const rawWarrantyMonths = toOptionalNum(
+    r.warrantyDurationMonths ?? r.WarrantyDurationMonths,
+  );
+  const warrantyDurationMonths =
+    rawWarrantyMonths != null && Number.isFinite(rawWarrantyMonths) && rawWarrantyMonths >= 0
+      ? Math.trunc(rawWarrantyMonths)
+      : r.warrantyDurationMonths === null || r.WarrantyDurationMonths === null
+        ? null
+        : undefined;
+
+  const rawWarrantyLabel = r.warrantyLabel ?? r.WarrantyLabel;
+  const warrantyLabel =
+    typeof rawWarrantyLabel === 'string' && rawWarrantyLabel.trim()
+      ? rawWarrantyLabel.trim()
+      : rawWarrantyLabel === null
+        ? null
+        : undefined;
+
   return {
     ...rawInput,
     description: typeof (r.description ?? r.Description) === 'string' ? String(r.description ?? r.Description) : '',
@@ -395,6 +421,9 @@ export function normalizeProduct(rawInput: Product): Product {
     contentBlocks: Array.isArray(r.contentBlocks ?? r.ContentBlocks)
       ? ((r.contentBlocks ?? r.ContentBlocks) as Product['contentBlocks'])
       : undefined,
+    ...(warrantyName !== undefined ? { warrantyName } : {}),
+    ...(warrantyDurationMonths !== undefined ? { warrantyDurationMonths } : {}),
+    ...(warrantyLabel !== undefined ? { warrantyLabel } : {}),
   };
 }
 

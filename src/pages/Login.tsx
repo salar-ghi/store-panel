@@ -24,7 +24,7 @@ import { getSavedPreferredLandingPage } from "@/services/profile-service";
 
 const formSchema = z.object({
   PhoneNumber: z.string().min(3, {
-    message: "شماره موبایل باید حداقل ۳ کاراکتر باشد.",
+    message: "شماره موبایل یا نام کاربری باید حداقل ۳ کاراکتر باشد.",
   }),
   password: z.string().min(6, {
     message: "رمز عبور باید حداقل ۶ کاراکتر باشد.",
@@ -39,6 +39,7 @@ export default function Login() {
   const { login, isLoading, error, isAuthenticated, user } = useAuthStore();
 
   const isUnauthorized = searchParams.get('unauthorized') === '1';
+  const alertMessage = error || (isUnauthorized ? ADMIN_ACCESS_DENIED_MESSAGE : null);
 
   useEffect(() => {
     if (searchParams.get('expired') === '1') {
@@ -85,14 +86,14 @@ export default function Login() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isUnauthorized && (
+          {alertMessage && (
             <Alert
               variant="destructive"
               className="mb-4 flex items-start gap-2.5 bg-destructive/5 [&>svg]:static [&>svg]:mt-0.5 [&>svg]:shrink-0 [&>svg+div]:translate-y-0 [&>svg~*]:pl-0"
             >
               <ShieldAlert className="h-4 w-4" />
               <AlertDescription className="text-xs leading-6">
-                {ADMIN_ACCESS_DENIED_MESSAGE}
+                {alertMessage}
               </AlertDescription>
             </Alert>
           )}
@@ -103,9 +104,9 @@ export default function Login() {
                 name="PhoneNumber"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>نام کاربری</FormLabel>
+                    <FormLabel>شماره موبایل یا نام کاربری</FormLabel>
                     <FormControl>
-                      <Input placeholder="نام کاربری خود را وارد کنید" {...field} />
+                      <Input placeholder="شماره موبایل یا نام کاربری" {...field} />
                     </FormControl>
                     <FormMessage />
                   </FormItem>
@@ -146,9 +147,6 @@ export default function Login() {
                   </FormItem>
                 )}
               />
-              {error && (!isUnauthorized || error !== ADMIN_ACCESS_DENIED_MESSAGE) && (
-                <p className="text-sm font-medium text-destructive">{error}</p>
-              )}
               <Button type="submit" className="w-full" disabled={isLoading}>
                 {isLoading ? "در حال ورود..." : "ورود"}
               </Button>
