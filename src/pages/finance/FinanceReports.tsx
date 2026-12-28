@@ -289,8 +289,8 @@ export default function FinanceReports() {
         </Card>
       </div>
 
-      <Tabs defaultValue="pl">
-        <TabsList className="flex-wrap h-auto">
+      <Tabs defaultValue="pl" dir="rtl" className="w-full">
+        <TabsList className="flex-wrap h-auto justify-start">
           <TabsTrigger value="pl">سود و زیان</TabsTrigger>
           <TabsTrigger value="balance-sheet">ترازنامه</TabsTrigger>
           <TabsTrigger value="cashflow">جریان نقدی</TabsTrigger>
@@ -300,7 +300,7 @@ export default function FinanceReports() {
         </TabsList>
 
         {/* Real Income Statement Tab */}
-        <TabsContent value="pl">
+        <TabsContent value="pl" className="text-right">
           <Card className="p-5 border-0 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -394,7 +394,7 @@ export default function FinanceReports() {
         </TabsContent>
 
         {/* Real Balance Sheet Tab */}
-        <TabsContent value="balance-sheet">
+        <TabsContent value="balance-sheet" className="text-right">
           <Card className="p-5 border-0 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -533,7 +533,7 @@ export default function FinanceReports() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="cashflow">
+        <TabsContent value="cashflow" className="text-right">
           <Card className="p-5 border-0 space-y-5">
             <h3 className="font-semibold">
               جریان نقدی{selectedBranchName ? ` — ${selectedBranchName}` : " (همه شعب)"}
@@ -560,13 +560,13 @@ export default function FinanceReports() {
                   </ResponsiveContainer>
                 </div>
                 <div className="overflow-x-auto rounded-lg border">
-                  <Table>
+                  <Table dir="rtl">
                     <TableHeader className="bg-muted/40">
                       <TableRow>
-                        <TableHead>تاریخ</TableHead>
-                        <TableHead>ورودی نقدی</TableHead>
-                        <TableHead>خروجی نقدی</TableHead>
-                        <TableHead>خالص جریان</TableHead>
+                        <TableHead className="text-right">تاریخ</TableHead>
+                        <TableHead className="text-right">ورودی نقدی</TableHead>
+                        <TableHead className="text-right">خروجی نقدی</TableHead>
+                        <TableHead className="text-right">خالص جریان</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -574,10 +574,10 @@ export default function FinanceReports() {
                         const net = pt.income - pt.expense;
                         return (
                           <TableRow key={pt.date}>
-                            <TableCell className="text-sm">{pt.date}</TableCell>
-                            <TableCell className="text-success tabular-nums">{formatCurrency(pt.income, activeCurrency)}</TableCell>
-                            <TableCell className="text-destructive tabular-nums">{formatCurrency(pt.expense, activeCurrency)}</TableCell>
-                            <TableCell className={`font-semibold tabular-nums ${net >= 0 ? "text-success" : "text-destructive"}`}>
+                            <TableCell className="text-right text-sm">{pt.date}</TableCell>
+                            <TableCell className="text-right text-success tabular-nums">{formatCurrency(pt.income, activeCurrency)}</TableCell>
+                            <TableCell className="text-right text-destructive tabular-nums">{formatCurrency(pt.expense, activeCurrency)}</TableCell>
+                            <TableCell className={`text-right font-semibold tabular-nums ${net >= 0 ? "text-success" : "text-destructive"}`}>
                               {formatCurrency(net, activeCurrency)}
                             </TableCell>
                           </TableRow>
@@ -591,7 +591,7 @@ export default function FinanceReports() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="branches">
+        <TabsContent value="branches" className="text-right">
           <Card className="p-5 border-0 space-y-5">
             <h3 className="font-semibold">
               سود و زیان به تفکیک شعبه{selectedBranchName ? ` — ${selectedBranchName}` : ""}
@@ -619,15 +619,15 @@ export default function FinanceReports() {
                   </ResponsiveContainer>
                 </div>
                 <div className="overflow-x-auto rounded-lg border">
-                  <Table>
+                  <Table dir="rtl">
                     <TableHeader className="bg-muted/40">
                       <TableRow>
-                        <TableHead>شعبه</TableHead>
-                        <TableHead>تعداد سفارش</TableHead>
-                        <TableHead>درآمد</TableHead>
-                        <TableHead>هزینه</TableHead>
-                        <TableHead>سود خالص</TableHead>
-                        <TableHead>حاشیه سود</TableHead>
+                        <TableHead className="text-right">شعبه</TableHead>
+                        <TableHead className="text-right">تعداد سفارش</TableHead>
+                        <TableHead className="text-right">درآمد</TableHead>
+                        <TableHead className="text-right">هزینه</TableHead>
+                        <TableHead className="text-right">سود خالص</TableHead>
+                        <TableHead className="text-right">حاشیه سود</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
@@ -635,14 +635,14 @@ export default function FinanceReports() {
                         const margin = bp.income > 0 ? (bp.profit / bp.income) * 100 : 0;
                         return (
                           <TableRow key={bp.branchId}>
-                            <TableCell className="font-medium">{bp.branchName}</TableCell>
-                            <TableCell className="tabular-nums">{new Intl.NumberFormat("fa-IR").format(bp.orders)}</TableCell>
-                            <TableCell className="text-success tabular-nums">{formatCurrency(bp.income, activeCurrency)}</TableCell>
-                            <TableCell className="text-destructive tabular-nums">{formatCurrency(bp.expense, activeCurrency)}</TableCell>
-                            <TableCell className={`font-semibold tabular-nums ${bp.profit >= 0 ? "text-primary" : "text-destructive"}`}>
+                            <TableCell className="text-right font-medium">{bp.branchName}</TableCell>
+                            <TableCell className="text-right tabular-nums">{new Intl.NumberFormat("fa-IR").format(bp.orders)}</TableCell>
+                            <TableCell className="text-right text-success tabular-nums">{formatCurrency(bp.income, activeCurrency)}</TableCell>
+                            <TableCell className="text-right text-destructive tabular-nums">{formatCurrency(bp.expense, activeCurrency)}</TableCell>
+                            <TableCell className={`text-right font-semibold tabular-nums ${bp.profit >= 0 ? "text-primary" : "text-destructive"}`}>
                               {formatCurrency(bp.profit, activeCurrency)}
                             </TableCell>
-                            <TableCell className="tabular-nums">{margin.toFixed(1)}%</TableCell>
+                            <TableCell className="text-right tabular-nums">{margin.toFixed(1)}%</TableCell>
                           </TableRow>
                         );
                       })}
@@ -654,7 +654,7 @@ export default function FinanceReports() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="category">
+        <TabsContent value="category" className="text-right">
           <Card className="p-5 border-0">
             <h3 className="font-semibold mb-4">حجم تراکنش به تفکیک دسته</h3>
             {isLoading ? (
@@ -677,7 +677,7 @@ export default function FinanceReports() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="method">
+        <TabsContent value="method" className="text-right">
           <Card className="p-5 border-0">
             <h3 className="font-semibold mb-4">سهم روش‌های پرداخت</h3>
             {isLoading ? (
@@ -731,12 +731,13 @@ function StatementRow({
       : "text-foreground";
   return (
     <div
-      className={`flex justify-between items-center py-2 px-3 rounded-lg hover:bg-muted/30 ${
+      dir="rtl"
+      className={`flex justify-between items-center py-2 px-3 rounded-lg hover:bg-muted/30 text-right ${
         bold ? "text-base" : "text-sm"
       } ${indent ? "pr-6" : ""}`}
     >
       <span className={bold ? "font-bold" : tone === "muted" ? "text-muted-foreground text-xs" : ""}>{label}</span>
-      <span className={`${bold ? "font-bold" : "font-semibold"} ${color} tabular-nums`}>
+      <span className={`${bold ? "font-bold" : "font-semibold"} ${color} tabular-nums text-left`}>
         {prefix ? `${prefix} ` : ""}
         {formatCurrency(Math.abs(value), currency)}
       </span>

@@ -92,6 +92,53 @@ export default function Orders() {
     }
   }, [ordersResult, queryClient]);
 
+  const {
+    data: viewOrderDetail,
+    isLoading: isViewDetailLoading,
+    isError: isViewDetailError,
+  } = useQuery({
+    queryKey: ["orders", "detail", selectedOrder?.id],
+    queryFn: ({ signal }) => OrderService.getById(selectedOrder!.id, { signal }),
+    enabled: showViewDialog && !!selectedOrder?.id,
+  });
+
+  const viewedOrder = useMemo(() => {
+    if (!selectedOrder) return null;
+    if (!viewOrderDetail) return selectedOrder;
+    return {
+      ...selectedOrder,
+      ...viewOrderDetail,
+      items:
+        viewOrderDetail.items && viewOrderDetail.items.length > 0
+          ? viewOrderDetail.items
+          : selectedOrder.items ?? [],
+    };
+  }, [selectedOrder, viewOrderDetail]);
+
+  const {
+    data: editOrderDetail,
+    isLoading: isEditDetailLoading,
+    isError: isEditDetailError,
+  } = useQuery({
+    queryKey: ["orders", "detail", editingOrder?.id],
+    queryFn: ({ signal }) => OrderService.getById(editingOrder!.id, { signal }),
+    enabled: showFormDialog && !!editingOrder?.id,
+    staleTime: 0,
+  });
+
+  const resolvedEditingOrder = useMemo(() => {
+    if (!editingOrder) return null;
+    if (!editOrderDetail) return editingOrder;
+    return {
+      ...editingOrder,
+      ...editOrderDetail,
+      items:
+        editOrderDetail.items && editOrderDetail.items.length > 0
+          ? editOrderDetail.items
+          : editingOrder.items ?? [],
+    };
+  }, [editingOrder, editOrderDetail]);
+
   const serverPaged = ordersResult?.serverPaged ?? false;
   const rawOrders = useMemo(() => ordersResult?.items ?? [], [ordersResult]);
 
@@ -106,9 +153,9 @@ export default function Orders() {
       if (statusFilter !== "all" && order.status !== statusFilter) return false;
       if (!q) return true;
       return (
-        order.id.toLowerCase().includes(q) ||
-        order.customer.toLowerCase().includes(q) ||
-        order.items.some((item) => item.productName.toLowerCase().includes(q))
+        (order.id ?? "").toLowerCase().includes(q) ||
+        (order.customer ?? "").toLowerCase().includes(q) ||
+        (order.items ?? []).some((item) => (item.productName ?? "").toLowerCase().includes(q))
       );
     });
   }, [serverPaged, rawOrders, debouncedSearch, channelFilter, statusFilter]);
@@ -451,7 +498,7 @@ export default function Orders() {
                     <TableCell>{getChannelBadge(order)}</TableCell>
                     <TableCell>
                       <Badge variant="secondary">
-                        {order.items.length} محصول
+                        {order.itemCount ?? order.items?.length ?? 0} محصول
                       </Badge>
                     </TableCell>
                     <TableCell>{formatPrice(order.total)}</TableCell>
@@ -553,64 +600,77 @@ export default function Orders() {
 
       {/* View Order Dialog */}
       <Dialog open={showViewDialog} onOpenChange={setShowViewDialog}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-3xl" dir="rtl">
           <DialogHeader>
-            <DialogTitle>جزئیات سفارش {selectedOrder?.id}</DialogTitle>
+            <DialogTitle>جزئیات سفارش {viewedOrder?.id}</DialogTitle>
             <DialogDescription>اطلاعات کامل سفارش</DialogDescription>
           </DialogHeader>
 
-          {selectedOrder && (
+          {viewedOrder && (
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     مشتری
                   </p>
-                  <p className="text-sm">{selectedOrder.customer}</p>
+                  <p className="text-sm">{viewedOrder.customer}</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     تلفن
                   </p>
                   <p className="text-sm">
-                    {selectedOrder.customerPhone || "-"}
+                    {viewedOrder.customerPhone || "-"}
                   </p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     تاریخ
                   </p>
-                  <p className="text-sm">{selectedOrder.date}</p>
+                  <p className="text-sm">{viewedOrder.date}</p>
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     وضعیت
                   </p>
-                  {getStatusBadge(selectedOrder.status)}
+                  {getStatusBadge(viewedOrder.status)}
                 </div>
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     منبع سفارش
                   </p>
-                  {getChannelBadge(selectedOrder)}
+                  {getChannelBadge(viewedOrder)}
                 </div>
               </div>
 
-              {selectedOrder.customerAddress && (
+              {viewedOrder.customerAddress && (
                 <div>
                   <p className="text-sm font-medium text-muted-foreground">
                     آدرس
                   </p>
-                  <p className="text-sm">{selectedOrder.customerAddress}</p>
+                  <p className="text-sm">{viewedOrder.customerAddress}</p>
                 </div>
               )}
 
               <div className="pt-2">
                 <p className="mb-2 text-sm font-medium">اقلام سفارش</p>
-                <OrderItemsTable items={selectedOrder.items} readonly />
+                {isViewDetailLoading ? (
+                  <div className="flex h-[100px] items-center justify-center rounded-md border border-dashed">
+                    <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                  </div>
+                ) : (
+                  <>
+                    {isViewDetailError && (
+                      <p className="mb-2 text-xs text-destructive">
+                        خطا در دریافت جزئیات کامل سفارش از سرور
+                      </p>
+                    )}
+                    <OrderItemsTable items={viewedOrder.items ?? []} readonly />
+                  </>
+                )}
               </div>
 
-              {selectedOrder.status === "pending" && (
+              {viewedOrder.status === "pending" && (
                 <div className="flex justify-end gap-2 pt-4">
                   <Button
                     variant="outline"
@@ -621,7 +681,7 @@ export default function Orders() {
                   >
                     رد سفارش
                   </Button>
-                  <Button onClick={() => handleApproveOrder(selectedOrder)}>
+                  <Button onClick={() => handleApproveOrder(viewedOrder)}>
                     تایید سفارش
                   </Button>
                 </div>
@@ -668,20 +728,58 @@ export default function Orders() {
 
       {/* Create/Edit Order Dialog (lazy-loaded on first open) */}
       {showFormDialog && (
-        <Suspense
-          fallback={
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
-              <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            </div>
-          }
-        >
-          <OrderFormDialog
-            open={showFormDialog}
-            onOpenChange={setShowFormDialog}
-            order={editingOrder}
-            onSave={handleSaveOrder}
-          />
-        </Suspense>
+        editingOrder?.id && isEditDetailLoading && !editOrderDetail ? (
+          <Dialog open={showFormDialog} onOpenChange={setShowFormDialog}>
+            <DialogContent className="max-w-md" dir="rtl">
+              <DialogHeader>
+                <DialogTitle>در حال بارگذاری سفارش {editingOrder.id}</DialogTitle>
+                <DialogDescription>در حال دریافت اقلام و جزئیات کامل سفارش...</DialogDescription>
+              </DialogHeader>
+              <div className="flex h-36 items-center justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              </div>
+            </DialogContent>
+          </Dialog>
+        ) : editingOrder?.id && isEditDetailError && !editOrderDetail ? (
+          <Dialog open={showFormDialog} onOpenChange={setShowFormDialog}>
+            <DialogContent className="max-w-md" dir="rtl">
+              <DialogHeader>
+                <DialogTitle>خطا در دریافت اطلاعات سفارش</DialogTitle>
+                <DialogDescription>
+                  دریافت اقلام و جزئیات کامل سفارش {editingOrder.id} از سرور ناموفق بود.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="gap-2">
+                <Button variant="outline" onClick={() => setShowFormDialog(false)}>
+                  بستن
+                </Button>
+                <Button
+                  onClick={() =>
+                    queryClient.invalidateQueries({ queryKey: ["orders", "detail", editingOrder.id] })
+                  }
+                >
+                  تلاش مجدد
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        ) : (
+          <Suspense
+            fallback={
+              <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/40 backdrop-blur-[1px]">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              </div>
+            }
+          >
+            <OrderFormDialog
+              key={resolvedEditingOrder ? `edit-${resolvedEditingOrder.id}` : "create-order"}
+              open={showFormDialog}
+              onOpenChange={setShowFormDialog}
+              order={resolvedEditingOrder}
+              onSave={handleSaveOrder}
+            />
+          </Suspense>
+        )
       )}
     </div>
   );

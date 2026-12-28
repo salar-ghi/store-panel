@@ -138,7 +138,11 @@ export default function OrdersAnalytics() {
       byStatus[o.status] = (byStatus[o.status] ?? 0) + 1;
       if (o.status === "approved" || o.status === "shipped" || o.status === "delivered") {
         revenue += o.finalTotal ?? o.total ?? 0;
-        itemsSold += o.items.reduce((s, i) => s + (i.quantity || 0), 0);
+        const lineItems = o.items ?? [];
+        itemsSold +=
+          lineItems.length > 0
+            ? lineItems.reduce((s, i) => s + (i.quantity || 0), 0)
+            : (o.totalItems ?? o.itemCount ?? 0);
       }
     });
     const total = filtered.length;

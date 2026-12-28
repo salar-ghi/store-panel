@@ -281,11 +281,12 @@ export function OrderFormDialog({
       setCustomerAddress(order.customerAddress || "");
       setNotes(order.notes || "");
       const map = new Map<number, SelectedItem>();
-      order.items.forEach((item) => {
+      const orderLineItems = order.items ?? [];
+      orderLineItems.forEach((item) => {
         map.set(item.productId, { quantity: item.quantity, shelfId: item.shelfId });
       });
       setSelectedItems(map);
-      const firstSpace = order.items.find((i) => i.spaceId)?.spaceId;
+      const firstSpace = orderLineItems.find((i) => i.spaceId)?.spaceId;
       setScopeSpaceId(firstSpace ?? 0);
       setDiscount(order.discount ?? { type: "percent", value: 0 });
       setDiscountCode(order.discountCode ?? "");
@@ -355,7 +356,7 @@ export function OrderFormDialog({
       const loc = locs.find((l) => l.shelfId === sel.shelfId);
       if (!product) {
         // Fallback to existing order line metadata when editing an order whose item isn't in current search page.
-        const existing = order?.items.find((i) => i.productId === productId);
+        const existing = (order?.items ?? []).find((i) => i.productId === productId);
         if (!existing) return;
         items.push({
           ...existing,

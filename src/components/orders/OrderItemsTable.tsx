@@ -21,7 +21,7 @@ import { StockLocation } from "@/services/inventory-engine";
 import { formatPrice, formatPersianNumber } from "@/lib/format";
 
 interface OrderItemsTableProps {
-  items: OrderItem[];
+  items?: OrderItem[];
   onRemoveItem?: (productId: number) => void;
   /** productId -> available shelf locations (already scoped). Required for editable mode. */
   locationsByProduct?: Record<number, StockLocation[]>;
@@ -36,9 +36,10 @@ export function OrderItemsTable({
   onChangeShelf,
   readonly = false,
 }: OrderItemsTableProps) {
-  const totalAmount = items.reduce((sum, item) => sum + item.totalPrice, 0);
+  const safeItems = Array.isArray(items) ? items : [];
+  const totalAmount = safeItems.reduce((sum, item) => sum + (item.totalPrice ?? 0), 0);
 
-  if (items.length === 0) {
+  if (safeItems.length === 0) {
     return (
       <div className="flex h-[100px] items-center justify-center rounded-md border border-dashed text-muted-foreground">
         هیچ محصولی انتخاب نشده است
@@ -61,7 +62,7 @@ export function OrderItemsTable({
           </TableRow>
         </TableHeader>
         <TableBody>
-          {items.map((item) => {
+          {safeItems.map((item) => {
             const locs = locationsByProduct?.[item.productId] ?? [];
             const showSelect = !readonly && locs.length > 0 && onChangeShelf;
             const shelfBadge =

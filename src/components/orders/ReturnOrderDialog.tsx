@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Order, ReturnReason, ReturnReasonLabels, ReturnItem } from "@/types/order";
 import { PaymentSplit } from "@/types/payment";
 import {
@@ -66,7 +67,26 @@ export function ReturnOrderDialog({
       .slice(0, 10);
   }, [orders, search]);
 
-  const order = orders.find((o) => o.id === orderId) ?? null;
+  const listOrder = orders.find((o) => o.id === orderId) ?? null;
+  const { data: orderDetail, isLoading: isOrderDetailLoading } = useQuery({
+    queryKey: ["orders", "detail", orderId],
+    queryFn: ({ signal }) => OrderService.getById(orderId!, { signal }),
+    enabled: open && !!orderId,
+  });
+  const order = useMemo(() => {
+    if (listOrder) {
+      if (!orderDetail) return listOrder;
+      return {
+        ...listOrder,
+        ...orderDetail,
+        items:
+          orderDetail.items && orderDetail.items.length > 0
+            ? orderDetail.items
+            : listOrder.items ?? [],
+      };
+    }
+    return orderDetail ?? null;
+  }, [listOrder, orderDetail]);
 
   useEffect(() => {
     if (!open) {
@@ -80,7 +100,7 @@ export function ReturnOrderDialog({
 
   const returnItems: ReturnItem[] = useMemo(() => {
     if (!order) return [];
-    return order.items
+    return (order.items ?? [])
       .map((it) => {
         const d = draft[it.id];
         if (!d || d.qty <= 0) return null;
@@ -208,7 +228,7 @@ export function ReturnOrderDialog({
                               {formatPrice(o.finalTotal ?? o.total)}
                             </p>
                             <Badge variant="secondary" className="text-[10px]">
-                              {o.items.length} قلم
+                              {o.itemCount ?? o.items?.length ?? 0} قلم
                             </Badge>
                           </div>
                         </div>
@@ -235,8 +255,13 @@ export function ReturnOrderDialog({
 
             <Card className="space-y-2 p-4">
               <p className="text-sm font-semibold">اقلام قابل مرجوعی</p>
+              {isOrderDetailLoading && (order.items ?? []).length === 0 ? (
+                <div className="flex h-24 items-center justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                </div>
+              ) : (
               <div className="space-y-2">
-                {order.items.map((it) => {
+                {(order.items ?? []).map((it) => {
                   const d = draft[it.id] ?? { qty: 0, reason: "damaged" as ReturnReason };
                   return (
                     <div
@@ -310,6 +335,7 @@ export function ReturnOrderDialog({
                   );
                 })}
               </div>
+              )}
               <div className="flex justify-end border-t pt-2 text-sm">
                 <span className="font-semibold">
                   ارزش اقلام برگشتی: {formatPrice(refundTotal)}

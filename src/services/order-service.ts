@@ -32,12 +32,54 @@ function toFinanceMethod(method: string): Transaction['method'] {
 
 export type OrderPagingSupport = 'unknown' | 'server' | 'client';
 
+function unwrapOrder(raw: unknown): Order {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    const obj = raw as Record<string, unknown>;
+    if (
+      obj.data &&
+      typeof obj.data === 'object' &&
+      !Array.isArray(obj.data) &&
+      ('success' in obj || 'statusCode' in obj || 'message' in obj || 'timestamp' in obj || !('id' in obj))
+    ) {
+      return obj.data as Order;
+    }
+  }
+  return raw as Order;
+}
+
+export function normalizeOrder(raw: Order): Order {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      id: '',
+      customer: '',
+      items: [],
+      itemCount: 0,
+      total: 0,
+      status: 'pending',
+      date: '',
+    };
+  }
+  const items = Array.isArray(raw.items) ? raw.items : [];
+  const itemCount =
+    typeof raw.itemCount === 'number' && Number.isFinite(raw.itemCount)
+      ? raw.itemCount
+      : typeof raw.totalItems === 'number' && Number.isFinite(raw.totalItems)
+        ? raw.totalItems
+        : items.length;
+  return {
+    ...raw,
+    customer: raw.customer ?? '',
+    items,
+    itemCount,
+  };
+}
+
 function extractOrderList(payload: unknown): Order[] {
-  if (Array.isArray(payload)) return payload as Order[];
+  if (Array.isArray(payload)) return (payload as Order[]).map(normalizeOrder);
   if (payload && typeof payload === 'object') {
     const obj = payload as Record<string, unknown>;
     const list = obj.items ?? obj.data ?? obj.result ?? obj.value;
-    if (Array.isArray(list)) return list as Order[];
+    if (Array.isArray(list)) return (list as Order[]).map(normalizeOrder);
   }
   return [];
 }
@@ -87,11 +129,12 @@ export const OrderService = {
 
     if (Array.isArray(data)) {
       OrderService.pagingSupport = 'client';
+      const items = (data as Order[]).map(normalizeOrder);
       return {
-        items: data as Order[],
-        totalCount: data.length,
+        items,
+        totalCount: items.length,
         pageIndex: 1,
-        pageSize: data.length,
+        pageSize: items.length,
         totalPages: 1,
         serverPaged: false,
       };
@@ -123,6 +166,12 @@ export const OrderService = {
       serverPaged: true,
     };
   },
+  getById: async (id: string, options?: { signal?: AbortSignal }): Promise<Order> => {
+    const res = await apiClient.get<unknown>(`/api/Order/admin/orders/${id}`, {
+      signal: options?.signal,
+    });
+    return normalizeOrder(unwrapOrder(res.data));
+  },
   create: async (
     payload: CreateOrderRequest,
     options?: { idempotencyKey?: string },
@@ -130,12 +179,12 @@ export const OrderService = {
     const config = options?.idempotencyKey
       ? { headers: { 'Idempotency-Key': options.idempotencyKey } }
       : undefined;
-    const res = await apiClient.post<Order>('/api/Order/admin/orders', payload, config);
-    return res.data;
+    const res = await apiClient.post<unknown>('/api/Order/admin/orders', payload, config);
+    return normalizeOrder(unwrapOrder(res.data));
   },
   update: async (id: string, payload: Partial<CreateOrderRequest>): Promise<Order> => {
-    const res = await apiClient.put<Order>(`/api/Order/admin/orders/${id}`, payload);
-    return res.data;
+    const res = await apiClient.put<unknown>(`/api/Order/admin/orders/${id}`, payload);
+    return normalizeOrder(unwrapOrder(res.data));
   },
   /** Lists all order returns. Accepts plain arrays or wrapped { items } responses. */
   listReturns: async (): Promise<any[]> => {

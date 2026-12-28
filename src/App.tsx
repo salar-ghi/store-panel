@@ -139,6 +139,78 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+interface ErrorBoundaryProps {
+  children: React.ReactNode;
+  resetKey?: string;
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  error: Error | null;
+}
+
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoundaryState> {
+  constructor(props: ErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error: Error, info: React.ErrorInfo) {
+    console.error("[ErrorBoundary]", error, info);
+  }
+
+  componentDidUpdate(prevProps: ErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, error: null });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-[50vh] items-center justify-center p-6" dir="rtl">
+          <div className="w-full max-w-md space-y-4 rounded-xl border border-destructive/30 bg-card p-6 text-center shadow-sm">
+            <h2 className="text-lg font-bold text-destructive">
+              خطایی در نمایش این بخش رخ داد
+            </h2>
+            <p className="text-sm leading-6 text-muted-foreground">
+              متأسفانه بارگذاری این صفحه با مشکل مواجه شد. می‌توانید صفحه را مجدداً بارگذاری کنید یا از منوی کناری به بخش دیگری بروید.
+            </p>
+            <div className="flex items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+              >
+                تلاش مجدد
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+function AdminShell({ children }: { children: React.ReactNode }) {
+  const location = useLocation();
+  return (
+    <ProtectedRoute>
+      <Layout>
+        <ErrorBoundary resetKey={location.pathname}>
+          <Suspense fallback={<PageLoadingFallback />}>{children}</Suspense>
+        </ErrorBoundary>
+      </Layout>
+    </ProtectedRoute>
+  );
+}
+
 
 const App = () => {
   return (
@@ -152,232 +224,76 @@ const App = () => {
               <Routes>
                 <Route path="/login" element={<Login />} />
 
-                <Route path="/" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Dashboard />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/" element={<AdminShell><Dashboard /></AdminShell>} />
 
-                <Route path="/categories" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Categories />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/categories" element={<AdminShell><Categories /></AdminShell>} />
 
-                <Route path="/brands" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Brands />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/brands" element={<AdminShell><Brands /></AdminShell>} />
 
-                <Route path="/products" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Products />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/products" element={<AdminShell><Products /></AdminShell>} />
 
-                <Route path="/reviews" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Reviews />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/reviews" element={<AdminShell><Reviews /></AdminShell>} />
 
-                <Route path="/orders" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Orders />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/orders" element={<AdminShell><Orders /></AdminShell>} />
 
-                <Route path="/orders/returned" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <ReturnedOrders />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/orders/returned" element={<AdminShell><ReturnedOrders /></AdminShell>} />
 
-                <Route path="/orders/analytics" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <OrdersAnalytics />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/orders/analytics" element={<AdminShell><OrdersAnalytics /></AdminShell>} />
 
                 {/* Redirect /customers to /users */}
                 <Route path="/customers" element={<Navigate to="/users" replace />} />
 
-                <Route path="/users" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Users />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/users" element={<AdminShell><Users /></AdminShell>} />
 
-                <Route path="/role-grants" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <RoleGrants />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/role-grants" element={<AdminShell><RoleGrants /></AdminShell>} />
 
-                <Route path="/analytics" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Analytics />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/analytics" element={<AdminShell><Analytics /></AdminShell>} />
 
-                <Route path="/analytics/behavior" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <BehaviorAnalytics />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/analytics/behavior" element={<AdminShell><BehaviorAnalytics /></AdminShell>} />
 
-                <Route path="/promotions" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Promotions />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/promotions" element={<AdminShell><Promotions /></AdminShell>} />
 
-                <Route path="/settings" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Settings />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/settings" element={<AdminShell><Settings /></AdminShell>} />
 
-                <Route path="/profile" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Profile />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/profile" element={<AdminShell><Profile /></AdminShell>} />
 
-                <Route path="/banners" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Banners />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/banners" element={<AdminShell><Banners /></AdminShell>} />
 
-                <Route path="/tags" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Tags />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/tags" element={<AdminShell><Tags /></AdminShell>} />
 
                 {/* Inventory Routes */}
-                <Route path="/inventory" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Inventory />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/inventory" element={<AdminShell><Inventory /></AdminShell>} />
 
-                <Route path="/inventory/storage" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <InventoryStorage />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/inventory/storage" element={<AdminShell><InventoryStorage /></AdminShell>} />
 
-                <Route path="/inventory/locations" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <InventoryStorage />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/inventory/locations" element={<AdminShell><InventoryStorage /></AdminShell>} />
 
-                <Route path="/inventory/inputs" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <InventoryInputs />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/inventory/inputs" element={<AdminShell><InventoryInputs /></AdminShell>} />
 
                 {/* Notifications & Messages Routes */}
-                <Route path="/notifications" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Notifications />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/notifications" element={<AdminShell><Notifications /></AdminShell>} />
 
-                <Route path="/messages" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Messages />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/messages" element={<AdminShell><Messages /></AdminShell>} />
 
-                <Route path="/notification-settings" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <NotificationSettings />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/notification-settings" element={<AdminShell><NotificationSettings /></AdminShell>} />
 
                 {/* Suppliers Routes */}
-                <Route path="/suppliers" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <Suppliers />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/suppliers" element={<AdminShell><Suppliers /></AdminShell>} />
 
-                <Route path="/suppliers/:id" element={
-                  <ProtectedRoute>
-                    <Layout>
-                      <SupplierDetails />
-                    </Layout>
-                  </ProtectedRoute>
-                } />
+                <Route path="/suppliers/:id" element={<AdminShell><SupplierDetails /></AdminShell>} />
 
                 {/* Finance Routes */}
-                <Route path="/finance" element={<ProtectedRoute><Layout><FinanceOverview /></Layout></ProtectedRoute>} />
-                <Route path="/finance/transactions" element={<ProtectedRoute><Layout><FinanceTransactions /></Layout></ProtectedRoute>} />
-                <Route path="/finance/approvals" element={<ProtectedRoute><Layout><FinanceApprovals /></Layout></ProtectedRoute>} />
-                <Route path="/finance/bills" element={<ProtectedRoute><Layout><FinanceBills /></Layout></ProtectedRoute>} />
-                <Route path="/finance/payroll" element={<ProtectedRoute><Layout><FinancePayroll /></Layout></ProtectedRoute>} />
-                <Route path="/finance/branches" element={<ProtectedRoute><Layout><FinanceBranches /></Layout></ProtectedRoute>} />
-                <Route path="/finance/pos" element={<ProtectedRoute><Layout><FinancePosRegisters /></Layout></ProtectedRoute>} />
-                <Route path="/finance/receivables" element={<ProtectedRoute><Layout><FinanceReceivables /></Layout></ProtectedRoute>} />
-                <Route path="/finance/payables" element={<ProtectedRoute><Layout><FinancePayables /></Layout></ProtectedRoute>} />
-                <Route path="/finance/reports" element={<ProtectedRoute><Layout><FinanceReports /></Layout></ProtectedRoute>} />
-                <Route path="/finance/ledger" element={<ProtectedRoute><Layout><FinanceLedger /></Layout></ProtectedRoute>} />
+                <Route path="/finance" element={<AdminShell><FinanceOverview /></AdminShell>} />
+                <Route path="/finance/transactions" element={<AdminShell><FinanceTransactions /></AdminShell>} />
+                <Route path="/finance/approvals" element={<AdminShell><FinanceApprovals /></AdminShell>} />
+                <Route path="/finance/bills" element={<AdminShell><FinanceBills /></AdminShell>} />
+                <Route path="/finance/payroll" element={<AdminShell><FinancePayroll /></AdminShell>} />
+                <Route path="/finance/branches" element={<AdminShell><FinanceBranches /></AdminShell>} />
+                <Route path="/finance/pos" element={<AdminShell><FinancePosRegisters /></AdminShell>} />
+                <Route path="/finance/receivables" element={<AdminShell><FinanceReceivables /></AdminShell>} />
+                <Route path="/finance/payables" element={<AdminShell><FinancePayables /></AdminShell>} />
+                <Route path="/finance/reports" element={<AdminShell><FinanceReports /></AdminShell>} />
+                <Route path="/finance/ledger" element={<AdminShell><FinanceLedger /></AdminShell>} />
 
                 <Route path="*" element={<NotFound />} />
               </Routes>

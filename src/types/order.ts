@@ -80,7 +80,9 @@ export interface Order {
   customer: string;
   customerPhone?: string;
   customerAddress?: string;
-  items: OrderItem[];
+  items?: OrderItem[];
+  itemCount?: number;
+  totalItems?: number;
   /** Items subtotal (sum of OrderItem.totalPrice). */
   total: number;
   /** Discount applied to the whole order. */

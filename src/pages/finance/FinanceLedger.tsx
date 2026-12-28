@@ -173,15 +173,15 @@ export default function FinanceLedger() {
         </div>
       </div>
 
-      <Tabs value={activeTab} onValueChange={setActiveTab}>
-        <TabsList className="grid grid-cols-3 max-w-md">
+      <Tabs dir="rtl" value={activeTab} onValueChange={setActiveTab} className="w-full">
+        <TabsList className="grid w-full max-w-md grid-cols-3">
           <TabsTrigger value="entries">اسناد حسابداری ({entriesList.length})</TabsTrigger>
           <TabsTrigger value="chart">درخت سرفصل‌ها</TabsTrigger>
           <TabsTrigger value="trial">تراز آزمایشی</TabsTrigger>
         </TabsList>
 
         {/* Tab 1: Journal Entries */}
-        <TabsContent value="entries" className="space-y-4 mt-4">
+        <TabsContent value="entries" className="space-y-4 mt-4 text-right">
           <div className="relative max-w-sm">
             <Search className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
@@ -194,16 +194,16 @@ export default function FinanceLedger() {
 
           <Card className="border-0 overflow-hidden">
             <div className="overflow-x-auto">
-              <Table>
+              <Table dir="rtl">
                 <TableHeader className="bg-muted/40">
                   <TableRow>
-                    <TableHead>شماره سند</TableHead>
-                    <TableHead>تاریخ</TableHead>
-                    <TableHead>شرح سند</TableHead>
-                    <TableHead>شعبه</TableHead>
-                    <TableHead>مجموع بدهکار</TableHead>
-                    <TableHead>مجموع بستانکار</TableHead>
-                    <TableHead>وضعیت</TableHead>
+                    <TableHead className="text-right">شماره سند</TableHead>
+                    <TableHead className="text-right">تاریخ</TableHead>
+                    <TableHead className="text-right">شرح سند</TableHead>
+                    <TableHead className="text-right">شعبه</TableHead>
+                    <TableHead className="text-right">مجموع بدهکار</TableHead>
+                    <TableHead className="text-right">مجموع بستانکار</TableHead>
+                    <TableHead className="text-right">وضعیت</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -226,13 +226,15 @@ export default function FinanceLedger() {
                       const branch = branches.find((b) => b.id === entry.branchId);
                       return (
                         <TableRow key={entry.id} className="hover:bg-muted/30">
-                          <TableCell className="font-mono text-xs font-bold text-primary">{entry.entryNumber}</TableCell>
-                          <TableCell className="text-xs">{new Date(entry.date).toLocaleDateString("fa-IR")}</TableCell>
-                          <TableCell className="text-sm max-w-xs truncate">{entry.description}</TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{branch?.name ?? "دفتر مرکزی"}</TableCell>
-                          <TableCell className="font-semibold text-sm">{formatCurrency(entry.totalDebit)}</TableCell>
-                          <TableCell className="font-semibold text-sm">{formatCurrency(entry.totalCredit)}</TableCell>
-                          <TableCell>
+                          <TableCell className="text-right font-mono text-xs font-bold text-primary">
+                            <span dir="ltr">{entry.entryNumber}</span>
+                          </TableCell>
+                          <TableCell className="text-right text-xs">{new Date(entry.date).toLocaleDateString("fa-IR")}</TableCell>
+                          <TableCell className="text-right text-sm max-w-xs truncate">{entry.description}</TableCell>
+                          <TableCell className="text-right text-xs text-muted-foreground">{branch?.name ?? "دفتر مرکزی"}</TableCell>
+                          <TableCell className="text-right font-semibold text-sm tabular-nums">{formatCurrency(entry.totalDebit)}</TableCell>
+                          <TableCell className="text-right font-semibold text-sm tabular-nums">{formatCurrency(entry.totalCredit)}</TableCell>
+                          <TableCell className="text-right">
                             <Badge variant="outline" className="bg-success/15 text-success border-success/20">
                               ثبت قطعی
                             </Badge>
@@ -248,19 +250,19 @@ export default function FinanceLedger() {
         </TabsContent>
 
         {/* Tab 2: Chart of Accounts */}
-        <TabsContent value="chart" className="space-y-4 mt-4">
+        <TabsContent value="chart" className="space-y-4 mt-4 text-right">
           <Card className="border-0 overflow-hidden">
             <div className="overflow-x-auto">
-              <Table>
+              <Table dir="rtl">
                 <TableHeader className="bg-muted/40">
                   <TableRow>
-                    <TableHead>کد حساب</TableHead>
-                    <TableHead>نام سرفصل</TableHead>
-                    <TableHead>سطح حساب</TableHead>
-                    <TableHead>ماهیت</TableHead>
-                    <TableHead>گردش بدهکار</TableHead>
-                    <TableHead>گردش بستانکار</TableHead>
-                    <TableHead>مانده حساب</TableHead>
+                    <TableHead className="text-right">کد حساب</TableHead>
+                    <TableHead className="text-right">نام سرفصل</TableHead>
+                    <TableHead className="text-right">سطح حساب</TableHead>
+                    <TableHead className="text-right">ماهیت</TableHead>
+                    <TableHead className="text-right">گردش بدهکار</TableHead>
+                    <TableHead className="text-right">گردش بستانکار</TableHead>
+                    <TableHead className="text-right">مانده حساب</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -281,17 +283,19 @@ export default function FinanceLedger() {
                   ) : (
                     accounts.map((acc) => (
                       <TableRow key={acc.id} className="hover:bg-muted/30">
-                        <TableCell className="font-mono text-xs font-semibold">{acc.code}</TableCell>
-                        <TableCell className="font-medium text-sm">
+                        <TableCell className="text-right font-mono text-xs font-semibold">
+                          <span dir="ltr">{acc.code}</span>
+                        </TableCell>
+                        <TableCell className="text-right font-medium text-sm">
                           <span style={{ paddingRight: `${acc.level === "group" ? 0 : acc.level === "general" ? 16 : acc.level === "subsidiary" ? 32 : 48}px` }}>
                             {acc.name}
                           </span>
                         </TableCell>
-                        <TableCell><Badge variant="outline">{levelLabels[acc.level]}</Badge></TableCell>
-                        <TableCell><span className="text-xs text-muted-foreground">{natureLabels[acc.nature]}</span></TableCell>
-                        <TableCell className="text-xs">{formatCurrency(acc.debit || 0)}</TableCell>
-                        <TableCell className="text-xs">{formatCurrency(acc.credit || 0)}</TableCell>
-                        <TableCell className={`font-bold text-xs ${acc.balance >= 0 ? "text-success" : "text-destructive"}`}>
+                        <TableCell className="text-right"><Badge variant="outline">{levelLabels[acc.level]}</Badge></TableCell>
+                        <TableCell className="text-right"><span className="text-xs text-muted-foreground">{natureLabels[acc.nature]}</span></TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">{formatCurrency(acc.debit || 0)}</TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">{formatCurrency(acc.credit || 0)}</TableCell>
+                        <TableCell className={`text-right font-bold text-xs tabular-nums ${acc.balance >= 0 ? "text-success" : "text-destructive"}`}>
                           {formatCurrency(Math.abs(acc.balance || 0))} {acc.balance >= 0 ? "(بد)" : "(بس)"}
                         </TableCell>
                       </TableRow>
@@ -304,7 +308,7 @@ export default function FinanceLedger() {
         </TabsContent>
 
         {/* Tab 3: Trial Balance */}
-        <TabsContent value="trial" className="space-y-4 mt-4">
+        <TabsContent value="trial" className="space-y-4 mt-4 text-right">
           <div className="flex items-center justify-between p-3 rounded-xl bg-card border">
             <div className="flex items-center gap-2">
               <Scale className="h-5 w-5 text-primary" />
@@ -323,15 +327,15 @@ export default function FinanceLedger() {
 
           <Card className="border-0 overflow-hidden">
             <div className="overflow-x-auto">
-              <Table>
+              <Table dir="rtl">
                 <TableHeader className="bg-muted/40">
                   <TableRow>
-                    <TableHead>کد حساب</TableHead>
-                    <TableHead>نام حساب</TableHead>
-                    <TableHead>گردش بدهکار</TableHead>
-                    <TableHead>گردش بستانکار</TableHead>
-                    <TableHead>مانده بدهکار</TableHead>
-                    <TableHead>مانده بستانکار</TableHead>
+                    <TableHead className="text-right">کد حساب</TableHead>
+                    <TableHead className="text-right">نام حساب</TableHead>
+                    <TableHead className="text-right">گردش بدهکار</TableHead>
+                    <TableHead className="text-right">گردش بستانکار</TableHead>
+                    <TableHead className="text-right">مانده بدهکار</TableHead>
+                    <TableHead className="text-right">مانده بستانکار</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -352,14 +356,16 @@ export default function FinanceLedger() {
                   ) : (
                     trialBalance.map((item, idx) => (
                       <TableRow key={idx} className="hover:bg-muted/30">
-                        <TableCell className="font-mono text-xs font-semibold">{item.accountCode}</TableCell>
-                        <TableCell className="text-sm font-medium">{item.accountName}</TableCell>
-                        <TableCell className="text-xs">{formatCurrency(item.turnoverDebit)}</TableCell>
-                        <TableCell className="text-xs">{formatCurrency(item.turnoverCredit)}</TableCell>
-                        <TableCell className="text-xs font-semibold text-primary">
+                        <TableCell className="text-right font-mono text-xs font-semibold">
+                          <span dir="ltr">{item.accountCode}</span>
+                        </TableCell>
+                        <TableCell className="text-right text-sm font-medium">{item.accountName}</TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">{formatCurrency(item.turnoverDebit)}</TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">{formatCurrency(item.turnoverCredit)}</TableCell>
+                        <TableCell className="text-right text-xs font-semibold text-primary tabular-nums">
                           {item.closingDebit > 0 ? formatCurrency(item.closingDebit) : "—"}
                         </TableCell>
-                        <TableCell className="text-xs font-semibold text-primary">
+                        <TableCell className="text-right text-xs font-semibold text-primary tabular-nums">
                           {item.closingCredit > 0 ? formatCurrency(item.closingCredit) : "—"}
                         </TableCell>
                       </TableRow>
@@ -367,11 +373,11 @@ export default function FinanceLedger() {
                   )}
                   {trialBalance.length > 0 && (
                     <TableRow className="bg-muted/60 font-bold">
-                      <TableCell colSpan={2}>مجموع تراز آزمایشی</TableCell>
-                      <TableCell>{formatCurrency(trialTotals.debitTurnover)}</TableCell>
-                      <TableCell>{formatCurrency(trialTotals.creditTurnover)}</TableCell>
-                      <TableCell>{formatCurrency(trialTotals.debitClosing)}</TableCell>
-                      <TableCell>{formatCurrency(trialTotals.creditClosing)}</TableCell>
+                      <TableCell colSpan={2} className="text-right">مجموع تراز آزمایشی</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCurrency(trialTotals.debitTurnover)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCurrency(trialTotals.creditTurnover)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCurrency(trialTotals.debitClosing)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatCurrency(trialTotals.creditClosing)}</TableCell>
                     </TableRow>
                   )}
                 </TableBody>

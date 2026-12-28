@@ -3,6 +3,8 @@ import apiClient from '@/lib/api-client';
 import { safeGet, FinanceService } from '@/services/finance-service';
 import { UserService } from '@/services/user-service';
 import { WarehouseService } from '@/services/warehouse-service';
+import { OrderService, normalizeOrder } from '@/services/order-service';
+import type { Order } from '@/types/order';
 
 describe('Server-side pagination and safeGet improvements', () => {
   beforeEach(() => {
@@ -156,6 +158,91 @@ describe('Server-side pagination and safeGet improvements', () => {
       });
       expect(res.totalCount).toBe(15);
       expect(res.items).toHaveLength(1);
+    });
+  });
+
+  describe('OrderService normalization & lazy detail loading', () => {
+    it('normalizeOrder defaults missing items/customer and preserves itemCount/totalItems', () => {
+      const slim = normalizeOrder({
+        id: 'ORD-1',
+        itemCount: 4,
+        total: 250000,
+        status: 'pending',
+        date: '2026-12-28',
+      } as unknown as Order);
+
+      expect(slim.items).toEqual([]);
+      expect(slim.itemCount).toBe(4);
+      expect(slim.customer).toBe('');
+
+      const viaTotalItems = normalizeOrder({
+        id: 'ORD-2',
+        customer: 'سارا',
+        totalItems: 7,
+        total: 100000,
+        status: 'approved',
+        date: '2026-12-28',
+      });
+      expect(viaTotalItems.items).toEqual([]);
+      expect(viaTotalItems.itemCount).toBe(7);
+    });
+
+    it('OrderService.listPaged normalizes slim rows lacking items[]', async () => {
+      OrderService.pagingSupport = 'unknown';
+      vi.spyOn(apiClient, 'get').mockResolvedValueOnce({
+        data: {
+          items: [
+            { id: 'ORD-10', customer: 'مهدی', itemCount: 3, total: 500000, status: 'pending', date: '2026-12-28' },
+          ],
+          totalCount: 1,
+          pageIndex: 1,
+          pageSize: 20,
+        },
+      });
+
+      const paged = await OrderService.listPaged({ page: 1, pageSize: 20 });
+      expect(paged.items[0].items).toEqual([]);
+      expect(paged.items[0].itemCount).toBe(3);
+    });
+
+    it('OrderService.getById fetches and normalizes full order details from /api/Order/admin/orders/{id}', async () => {
+      let requestedUrl = '';
+      vi.spyOn(apiClient, 'get').mockImplementationOnce(async (url: string) => {
+        requestedUrl = url;
+        return {
+          data: {
+            success: true,
+            data: {
+              id: 'ORD-42',
+              customer: 'رضا کریمی',
+              customerAddress: 'تهران، خیابان ولیعصر',
+              total: 1200000,
+              status: 'approved',
+              date: '2026-12-28',
+              items: [
+                {
+                  id: 'line-1',
+                  productId: 101,
+                  productName: 'گوشی تست',
+                  categoryId: 1,
+                  categoryName: 'موبایل',
+                  brandId: 2,
+                  brandName: 'سامسونگ',
+                  quantity: 2,
+                  unitPrice: 600000,
+                  totalPrice: 1200000,
+                },
+              ],
+            },
+          },
+        };
+      });
+
+      const detail = await OrderService.getById('ORD-42');
+      expect(requestedUrl).toBe('/api/Order/admin/orders/ORD-42');
+      expect(detail.customerAddress).toBe('تهران، خیابان ولیعصر');
+      expect(detail.items).toHaveLength(1);
+      expect(detail.itemCount).toBe(1);
     });
   });
 });
