@@ -64,17 +64,43 @@ const ENTITY_MEDIA_FOLDER: Record<ImageEntityType, string> = {
 
 const LOCAL_PUBLIC_ASSETS = new Set(['/placeholder.svg', '/favicon.ico', '/robots.txt']);
 
-function buildUploadFileName(originalName: string, mimeType: string): string {
+const WEBP_SKIP_MAX_BYTES = 500 * 1024;
+const CANVAS_TO_BLOB_TIMEOUT_MS = 10_000;
+const UPLOAD_REQUEST_TIMEOUT_MS = 45_000;
+
+function extractSafeExtension(fileName: string): string {
+  const match = fileName.match(/\.([a-zA-Z0-9]{1,8})$/);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function buildUploadFileName(
+  originalName: string,
+  mimeType: string,
+  preserveOriginalExt = false,
+): string {
   const baseName =
     originalName
       .replace(/\.[^/.]+$/, '')
       .replace(/[^a-zA-Z0-9_-]+/g, '-')
       .replace(/^-+|-+$/g, '') || 'image';
 
-  if (mimeType === 'image/svg+xml') return `${baseName}.svg`;
-  if (mimeType === 'image/webp') return `${baseName}.webp`;
-  if (mimeType === 'image/png') return `${baseName}.png`;
-  if (mimeType === 'image/jpeg') return `${baseName}.jpg`;
+  const normalizedMime = mimeType.toLowerCase();
+  if (normalizedMime === 'image/svg+xml') return `${baseName}.svg`;
+  if (normalizedMime === 'image/webp') return `${baseName}.webp`;
+  if (normalizedMime === 'image/png') return `${baseName}.png`;
+  if (normalizedMime === 'image/jpeg' || normalizedMime === 'image/jpg') return `${baseName}.jpg`;
+  if (normalizedMime === 'image/gif') return `${baseName}.gif`;
+  if (normalizedMime === 'image/avif') return `${baseName}.avif`;
+  if (normalizedMime === 'image/bmp') return `${baseName}.bmp`;
+  if (normalizedMime === 'image/tiff') return `${baseName}.tiff`;
+  if (normalizedMime === 'image/heic') return `${baseName}.heic`;
+  if (normalizedMime === 'image/heif') return `${baseName}.heif`;
+
+  if (preserveOriginalExt) {
+    const ext = extractSafeExtension(originalName);
+    if (ext) return `${baseName}.${ext}`;
+  }
+
   return `${baseName}.webp`;
 }
 
@@ -87,9 +113,46 @@ function loadImageElement(objectUrl: string): Promise<HTMLImageElement> {
   });
 }
 
+function canvasToWebpBlobWithTimeout(
+  canvas: HTMLCanvasElement,
+  quality: number,
+  timeoutMs: number,
+): Promise<Blob | null> {
+  return new Promise<Blob | null>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, timeoutMs);
+
+    try {
+      canvas.toBlob(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        },
+        'image/webp',
+        quality,
+      );
+    } catch {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(null);
+      }
+    }
+  });
+}
+
 /**
  * Resizes and compresses an image File into a binary WebP Blob using an off-screen Canvas.
- * SVGs are preserved as-is without rasterization.
+ * - SVGs are preserved as-is without rasterization.
+ * - WebP files <= 500 KB skip Canvas re-encoding completely and return the file directly.
+ * - Falls back cleanly to returning the original file if Canvas/toBlob fails, returns null, or times out.
  */
 export async function compressImageToWebp(
   file: File,
@@ -104,41 +167,74 @@ export async function compressImageToWebp(
     return file;
   }
 
+  const isWebp =
+    file.type.toLowerCase() === 'image/webp' ||
+    (!file.type && file.name.toLowerCase().endsWith('.webp'));
+  if (isWebp && file.size <= WEBP_SKIP_MAX_BYTES) {
+    return file;
+  }
+
   let bitmap: ImageBitmap | null = null;
+  let resizedBitmap: ImageBitmap | null = null;
   let fallbackObjectUrl: string | null = null;
   let source: CanvasImageSource;
   let sourceWidth: number;
   let sourceHeight: number;
 
-  if (typeof createImageBitmap === 'function') {
-    try {
-      bitmap = await createImageBitmap(file);
-      source = bitmap;
-      sourceWidth = bitmap.width;
-      sourceHeight = bitmap.height;
-    } catch {
+  try {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        bitmap = await createImageBitmap(file);
+        source = bitmap;
+        sourceWidth = bitmap.width;
+        sourceHeight = bitmap.height;
+      } catch {
+        fallbackObjectUrl = URL.createObjectURL(file);
+        const img = await loadImageElement(fallbackObjectUrl);
+        source = img;
+        sourceWidth = img.naturalWidth || img.width;
+        sourceHeight = img.naturalHeight || img.height;
+      }
+    } else {
       fallbackObjectUrl = URL.createObjectURL(file);
       const img = await loadImageElement(fallbackObjectUrl);
       source = img;
       sourceWidth = img.naturalWidth || img.width;
       sourceHeight = img.naturalHeight || img.height;
     }
-  } else {
-    fallbackObjectUrl = URL.createObjectURL(file);
-    const img = await loadImageElement(fallbackObjectUrl);
-    source = img;
-    sourceWidth = img.naturalWidth || img.width;
-    sourceHeight = img.naturalHeight || img.height;
-  }
 
-  try {
     if (!sourceWidth || !sourceHeight) {
-      throw new Error('ابعاد تصویر قابل تشخیص نیست.');
+      return file;
     }
 
     const ratio = Math.min(1, maxWidth / sourceWidth, maxHeight / sourceHeight);
     const width = Math.max(1, Math.round(sourceWidth * ratio));
     const height = Math.max(1, Math.round(sourceHeight * ratio));
+
+    const needsDownscale = width < sourceWidth || height < sourceHeight;
+
+    // Prefer off-thread createImageBitmap resize when supported to avoid stalling the main thread on 12MP+ photos
+    if (needsDownscale && bitmap && typeof createImageBitmap === 'function') {
+      try {
+        const candidate = await createImageBitmap(bitmap, {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: 'high',
+        });
+        if (candidate.width === width && candidate.height === height) {
+          resizedBitmap = candidate;
+          source = resizedBitmap;
+          sourceWidth = width;
+          sourceHeight = height;
+          bitmap.close?.();
+          bitmap = null;
+        } else {
+          candidate.close?.();
+        }
+      } catch {
+        // Browser does not support resize options on createImageBitmap; fall back to two-step canvas downscaling
+      }
+    }
 
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -146,30 +242,47 @@ export async function compressImageToWebp(
 
     const ctx = canvas.getContext('2d');
     if (!ctx) {
-      throw new Error('مرورگر از پردازش تصویر (Canvas) پشتیبانی نمی‌کند.');
+      return file;
+    }
+
+    // Two-step downscaling when source is still >2x larger than target to keep main-thread work fast
+    let drawSource: CanvasImageSource = source;
+    let currentW = sourceWidth;
+    let currentH = sourceHeight;
+
+    if (currentW > width * 2 || currentH > height * 2) {
+      const stepW = Math.max(width, Math.round(currentW / 2));
+      const stepH = Math.max(height, Math.round(currentH / 2));
+      const stepCanvas = document.createElement('canvas');
+      stepCanvas.width = stepW;
+      stepCanvas.height = stepH;
+      const stepCtx = stepCanvas.getContext('2d');
+      if (stepCtx) {
+        stepCtx.imageSmoothingEnabled = true;
+        stepCtx.imageSmoothingQuality = 'medium';
+        stepCtx.drawImage(drawSource, 0, 0, stepW, stepH);
+        drawSource = stepCanvas;
+        currentW = stepW;
+        currentH = stepH;
+      }
     }
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(source, 0, 0, width, height);
+    ctx.drawImage(drawSource, 0, 0, width, height);
 
-    const blob = await new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(
-        (result) => {
-          if (result) {
-            resolve(result);
-          } else {
-            reject(new Error('خطا در تبدیل تصویر به فرمت WebP.'));
-          }
-        },
-        'image/webp',
-        quality,
-      );
-    });
+    const blob = await canvasToWebpBlobWithTimeout(canvas, quality, CANVAS_TO_BLOB_TIMEOUT_MS);
+    if (!blob || blob.size === 0 || (blob.type && blob.type !== 'image/webp')) {
+      return file;
+    }
 
     return blob;
+  } catch (error) {
+    console.warn('Client-side WebP conversion failed, falling back to original file:', error);
+    return file;
   } finally {
-    bitmap?.close();
+    resizedBitmap?.close?.();
+    bitmap?.close?.();
     if (fallbackObjectUrl) {
       URL.revokeObjectURL(fallbackObjectUrl);
     }
@@ -183,24 +296,32 @@ function extractMediaUploadResponse(payload: unknown): MediaUploadResponse {
 
   if (payload && typeof payload === 'object') {
     const record = payload as Record<string, unknown>;
+    if (typeof record.data === 'string' && record.data.trim()) {
+      return { url: record.data.trim() };
+    }
     const candidate =
       record.data && typeof record.data === 'object'
         ? (record.data as Record<string, unknown>)
-        : record;
+        : record.result && typeof record.result === 'object'
+          ? (record.result as Record<string, unknown>)
+          : record;
 
-    const url =
-      typeof candidate.url === 'string'
-        ? candidate.url.trim()
-        : typeof candidate.Url === 'string'
-          ? candidate.Url.trim()
-          : '';
+    const rawUrl =
+      candidate.url ??
+      candidate.Url ??
+      candidate.path ??
+      candidate.Path ??
+      candidate.filePath ??
+      candidate.FilePath ??
+      candidate.fileUrl ??
+      candidate.FileUrl ??
+      candidate.imageUrl ??
+      candidate.ImageUrl;
 
-    const thumbUrl =
-      typeof candidate.thumbUrl === 'string'
-        ? candidate.thumbUrl.trim()
-        : typeof candidate.ThumbUrl === 'string'
-          ? candidate.ThumbUrl.trim()
-          : undefined;
+    const url = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+
+    const rawThumb = candidate.thumbUrl ?? candidate.ThumbUrl ?? candidate.thumbnailUrl;
+    const thumbUrl = typeof rawThumb === 'string' && rawThumb.trim() ? rawThumb.trim() : undefined;
 
     if (url) {
       return { url, thumbUrl };
@@ -228,14 +349,23 @@ export async function uploadImageWithMeta(
     const quality = options?.quality ?? preset.quality;
 
     const compressedBlob = await compressImageToWebp(file, maxWidth, maxHeight, quality);
-    const mimeType = compressedBlob.type || 'image/webp';
-    const fileName = buildUploadFileName(file.name, mimeType);
+    const usedOriginalFile = compressedBlob === file;
+    const mimeType =
+      compressedBlob.type || (usedOriginalFile ? file.type : 'image/webp') || 'image/webp';
+    const fileName = buildUploadFileName(file.name, mimeType, usedOriginalFile);
+    const uploadPart =
+      typeof File !== 'undefined' &&
+      compressedBlob instanceof File &&
+      compressedBlob.name !== fileName &&
+      typeof compressedBlob.arrayBuffer === 'function'
+        ? new File([await compressedBlob.arrayBuffer()], fileName, { type: mimeType })
+        : compressedBlob;
 
     const normalizedEntity = NORMALIZED_ENTITY_TYPE[entityType];
     const folder = ENTITY_MEDIA_FOLDER[entityType];
 
     const formData = new FormData();
-    formData.append('file', compressedBlob, fileName);
+    formData.append('file', uploadPart, fileName);
     formData.append('entityType', normalizedEntity);
     formData.append('folder', folder);
 
@@ -246,6 +376,7 @@ export async function uploadImageWithMeta(
         entityType: normalizedEntity,
         folder,
       },
+      timeout: UPLOAD_REQUEST_TIMEOUT_MS,
     });
 
     return extractMediaUploadResponse(response.data);
@@ -305,14 +436,16 @@ export function resolveImageUrl(imageValue?: string | null): string {
     return `data:image/gif;base64,${trimmed}`;
   }
 
+  const normalizedPath = trimmed.replace(/\\/g, '/').replace(/^(\.\/)+/, '');
+
   // Relative media path from backend (e.g. "images/products/abc.webp" or "/images/banners/xyz.webp")
   const looksLikeRelativePath =
-    trimmed.startsWith('/') ||
-    /^(images|uploads|media|static)\//i.test(trimmed) ||
-    /\.(webp|png|jpe?g|gif|svg|avif|bmp|ico)(\?.*)?$/i.test(trimmed);
+    normalizedPath.startsWith('/') ||
+    /^(images|uploads|media|static)\//i.test(normalizedPath) ||
+    /\.(webp|png|jpe?g|gif|svg|avif|bmp|ico)(\?.*)?$/i.test(normalizedPath);
 
   if (looksLikeRelativePath) {
-    return `${API_BASE_URL}/${trimmed.replace(/^\/+/, '')}`;
+    return `${API_BASE_URL}/${normalizedPath.replace(/^\/+/, '')}`;
   }
 
   // Fallback for other legacy raw base64 payloads
@@ -320,7 +453,7 @@ export function resolveImageUrl(imageValue?: string | null): string {
     return `data:image/jpeg;base64,${trimmed}`;
   }
 
-  return `${API_BASE_URL}/${trimmed.replace(/^\/+/, '')}`;
+  return `${API_BASE_URL}/${normalizedPath.replace(/^\/+/, '')}`;
 }
 
 /**
@@ -395,21 +528,109 @@ export function getImageUrl(imageValue?: string | null): string {
   return resolveImageUrl(imageValue);
 }
 
+export interface UploadErrorDetails {
+  statusCode?: number;
+  message: string;
+}
+
+/**
+ * Extracts structured HTTP status code and human-readable error message from Axios or standard Error instances.
+ */
+export function getUploadErrorDetails(error: unknown, fallback: string): UploadErrorDetails {
+  if (error && typeof error === 'object') {
+    const axiosLike = error as {
+      code?: unknown;
+      response?: { status?: number; data?: unknown };
+      message?: unknown;
+    };
+
+    const statusCode =
+      typeof axiosLike.response?.status === 'number' ? axiosLike.response.status : undefined;
+    const data = axiosLike.response?.data;
+
+    let backendMsg = '';
+    if (data && typeof data === 'object') {
+      const rec = data as Record<string, unknown>;
+      if (typeof rec.message === 'string' && rec.message.trim()) {
+        backendMsg = rec.message.trim();
+      } else if (typeof rec.error === 'string' && rec.error.trim()) {
+        backendMsg = rec.error.trim();
+      } else if (typeof rec.title === 'string' && rec.title.trim()) {
+        backendMsg = rec.title.trim();
+      } else if (rec.errors && typeof rec.errors === 'object') {
+        for (const val of Object.values(rec.errors as Record<string, unknown>)) {
+          if (Array.isArray(val) && typeof val[0] === 'string' && val[0].trim()) {
+            backendMsg = val[0].trim();
+            break;
+          }
+          if (typeof val === 'string' && val.trim()) {
+            backendMsg = val.trim();
+            break;
+          }
+        }
+      }
+    } else if (typeof data === 'string' && data.trim() && !/<[a-z][\s\S]*>/i.test(data)) {
+      backendMsg = data.trim();
+    }
+
+    if (backendMsg) {
+      return { statusCode, message: backendMsg };
+    }
+
+    const code = typeof axiosLike.code === 'string' ? axiosLike.code : '';
+    const rawMessage = typeof axiosLike.message === 'string' ? axiosLike.message.trim() : '';
+
+    if (code === 'ECONNABORTED' || code === 'ETIMEDOUT' || /timeout/i.test(rawMessage)) {
+      return {
+        statusCode,
+        message: 'زمان آپلود تصویر به پایان رسید (تایم‌اوت ۴۵ ثانیه). لطفاً اتصال شبکه را بررسی کرده و دوباره تلاش کنید.',
+      };
+    }
+
+    if (code === 'ERR_NETWORK' || /^network error$/i.test(rawMessage)) {
+      return {
+        statusCode,
+        message: 'خطا در برقراری ارتباط با سرور هنگام آپلود تصویر.',
+      };
+    }
+
+    if (statusCode === 413) {
+      return { statusCode, message: 'حجم فایل تصویر بیش از حد مجاز سرور است.' };
+    }
+    if (statusCode === 401 || statusCode === 403) {
+      return { statusCode, message: 'دسترسی برای آپلود تصویر مجاز نیست.' };
+    }
+    if (statusCode === 404) {
+      return { statusCode, message: 'مسیر آپلود تصویر روی سرور یافت نشد (404).' };
+    }
+    if (statusCode && statusCode >= 500) {
+      return { statusCode, message: `خطای سرور هنگام پردازش و ذخیره تصویر (HTTP ${statusCode}).` };
+    }
+
+    if (rawMessage) {
+      return { statusCode, message: rawMessage };
+    }
+  }
+
+  if (error instanceof Error && error.message.trim()) {
+    return { message: error.message.trim() };
+  }
+
+  return { message: fallback };
+}
+
+/**
+ * Trims URLs and filters out empty or whitespace-only entries.
+ */
+export function sanitizeImageUrls(urls: readonly (string | null | undefined)[]): string[] {
+  return urls
+    .map((url) => (typeof url === 'string' ? url.trim() : ''))
+    .filter((url) => url.length > 0);
+}
+
 /**
  * Extracts a human-readable error message from Axios or standard Error instances.
  */
 export function getUploadErrorMessage(error: unknown, fallback: string): string {
-  if (error && typeof error === 'object') {
-    const axiosLike = error as {
-      response?: { data?: { message?: unknown } };
-      message?: unknown;
-    };
-    if (typeof axiosLike.response?.data?.message === 'string' && axiosLike.response.data.message.trim()) {
-      return axiosLike.response.data.message;
-    }
-    if (typeof axiosLike.message === 'string' && axiosLike.message.trim()) {
-      return axiosLike.message;
-    }
-  }
-  return fallback;
+  return getUploadErrorDetails(error, fallback).message;
 }

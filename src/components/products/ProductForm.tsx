@@ -54,6 +54,7 @@ import {
 import { ProductImportMetadata } from "@/types/product-import";
 import { StorageService } from "@/services/storage-service";
 import { formatDateOnly, parseDateOnly, resolveReorderLimit } from "@/services/product-service";
+import { sanitizeImageUrls } from "@/lib/image-upload";
 import { Warehouse, Scale, ShieldCheck } from "lucide-react";
 import { StorageLocationPicker } from "./StorageLocationPicker";
 import { PriceInput } from "@/components/ui/price-input";
@@ -233,10 +234,14 @@ export function ProductForm({
   const [internalSubmitting, setInternalSubmitting] = useState(false);
   const submitLockRef = useRef<boolean>(false);
   const submitting = Boolean(isSubmitting || internalSubmitting);
-  const [productImages, setProductImages] = useState<string[]>(initialData?.images || []);
-  const [coverImage, setCoverImage] = useState<string>(
-    initialData?.coverImage || initialData?.images?.[0] || ""
+  const [productImages, setProductImages] = useState<string[]>(() =>
+    sanitizeImageUrls(initialData?.images || [])
   );
+  const [coverImage, setCoverImage] = useState<string>(() => {
+    const initialList = sanitizeImageUrls(initialData?.images || []);
+    const rawCover = typeof initialData?.coverImage === "string" ? initialData.coverImage.trim() : "";
+    return rawCover || initialList[0] || "";
+  });
   const [selectedTags, setSelectedTags] = useState<string[]>(initialData?.tags || []);
   const [attributes, setAttributes] = useState<ProductAttribute[]>(initialData?.attributes || []);
   const [variants, setVariants] = useState<ProductVariant[]>(initialData?.variants || []);
@@ -399,9 +404,11 @@ export function ProductForm({
       });
     }
 
-    const resolvedCover = coverImage && productImages.includes(coverImage)
-      ? coverImage
-      : productImages[0];
+    const sanitizedImages = sanitizeImageUrls(productImages);
+    const trimmedCover = typeof coverImage === "string" ? coverImage.trim() : "";
+    const resolvedCover = trimmedCover && sanitizedImages.includes(trimmedCover)
+      ? trimmedCover
+      : sanitizedImages[0];
 
     const normalizedWarrantyName = data.warrantyName?.trim() || null;
     const normalizedWarrantyMonths =
@@ -421,7 +428,7 @@ export function ProductForm({
       categoryId: data.categoryId,
       brandId: data.brandId,
       supplierId: data.supplierId,
-      images: productImages,
+      images: sanitizedImages,
       coverImage: resolvedCover,
       tags: selectedTags,
       attributes: attributes,
@@ -958,8 +965,8 @@ export function ProductForm({
             })}
           </TabsList>
 
-          {/* Tab 1: Basic Info */}
-          <TabsContent value="basic" className="space-y-5">
+          {/* Tab 1: Basic Info (kept mounted so local blob previews & active uploads survive step switches) */}
+          <TabsContent value="basic" forceMount className="space-y-5 data-[state=inactive]:hidden">
             {/* Section: Identity */}
             <Card className="shadow-none">
               <CardHeader className="py-4">
@@ -1224,8 +1231,8 @@ export function ProductForm({
             </Card>
           </TabsContent>
 
-          {/* Tab 2: Product introduction (blog-style content) */}
-          <TabsContent value="content" className="space-y-5">
+          {/* Tab 2: Product introduction (blog-style content, kept mounted for preview & upload state) */}
+          <TabsContent value="content" forceMount className="space-y-5 data-[state=inactive]:hidden">
             <Card className="shadow-none">
               <CardHeader className="py-4">
                 <CardTitle className="text-base">معرفی محصول</CardTitle>
